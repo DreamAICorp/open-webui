@@ -523,6 +523,14 @@
       runningChats.delete(chat);
     }
   }
+    const ICONS={
+      owv:'<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3.2" fill="currentColor"/>',
+      claude:'<g stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4"/></g>',
+      codex:'<path d="M7 9l3.5 3L7 15M12.5 15.5h4.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M7.5 18.5h9.2a4.3 4.3 0 0 0 .9-8.5 5.6 5.6 0 0 0-10.7 1.3A3.6 3.6 0 0 0 7.5 18.5z" fill="none" stroke="currentColor" stroke-width="1.6" opacity=".55"/>',
+      opencode:'<rect x="4" y="3.5" width="16" height="17" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><rect x="9" y="8.5" width="6" height="7" fill="currentColor"/>',
+      deepseek:'<path d="M3.5 13c3-5 9-6.5 13.5-3.5 1.6 1 2.9 1 3.5.5-.2 2.6-2 4.5-4.4 5.2-3.3 1-7.7.4-10-1.4l-2.6-.8z" fill="currentColor"/><circle cx="16.5" cy="11.2" r=".9" fill="var(--owv-icon-bg,#fff)"/>'
+    };
+    const iconSvg=(key,size=18)=>'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="'+size+'" height="'+size+'" aria-hidden="true">'+(ICONS[key]||ICONS.owv)+'</svg>';
   const mounts = new WeakMap();
   const disposeMount = d => { mounts.get(d)?.dispose(); mounts.delete(d); };
   function mount(f) {
@@ -580,6 +588,7 @@
       if(modelValue) modelValue.textContent = model;
       native.setAttribute('aria-label','Selected model: '+model);
       native.title=model;
+      window.__owvRefreshToolbar?.();
     };
     label();
     const menu = d.createElement("div");
@@ -591,7 +600,7 @@
       o.type = "button";
       o.className =
         "flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm font-medium hover:bg-gray-100 dark:hover:bg-gray-800";
-      o.textContent = n;
+      o.innerHTML = iconSvg(v) + '<span>' + n.replace(/&/g,"&amp;").replace(/</g,"&lt;") + '</span>';
       o.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -697,6 +706,49 @@
     for(const control of [b,connection,execution,native]){
       const text=control.querySelector('span.min-w-0');if(text)text.style.cssText='min-width:0;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere';
     }
+    // Composer layout: the Svelte-owned selector bar becomes a popover that opens
+    // from one icon button in the bottom-left toolbar (next to "+").  The bar is
+    // never re-parented; only its CSS changes.
+    const iconFor=()=>{const h=harness(chat);const m=String(selectedModel(chat,h)||"").toLowerCase();return /deepseek/.test(m)?"deepseek":(ICONS[h]?h:"owv");};
+    if(!d.getElementById("owv-toolbar-css")){
+      const st=d.createElement("style");st.id="owv-toolbar-css";
+      st.textContent='[data-owv-composer-controls]:not([data-chat-selector-bar]){display:none}[data-owv-composer-controls].owv-open:not([data-chat-selector-bar]){display:block;position:fixed;z-index:10001;width:min(24rem,calc(100vw - 1.5rem));padding:.5rem;border-radius:1rem;border:1px solid rgba(128,128,128,.3);background:var(--owv-panel-bg,#171717);box-shadow:0 12px 40px rgba(0,0,0,.45)}[data-owv-composer-controls].owv-open [data-chat-selector-bar]{flex-direction:column!important;align-items:stretch!important;flex-wrap:nowrap!important}[data-owv-composer-controls].owv-open [data-chat-selector-bar]>*{flex:0 0 auto!important;width:100%!important}#owv-toolbar-btn{display:inline-flex;align-items:center;gap:.25rem;height:1.75rem;padding:0 .4rem;border-radius:.5rem;color:inherit;opacity:.8}#owv-toolbar-btn:hover,#owv-toolbar-btn[aria-expanded=true]{opacity:1;background:rgba(128,128,128,.18)}';
+      d.head.append(st);
+    }
+    const panelWrap=host.parentElement?.closest("[data-owv-composer-controls]")||host.parentElement;
+    const tbtn=d.getElementById("owv-toolbar-btn")||d.createElement("button");
+    tbtn.id="owv-toolbar-btn";tbtn.type="button";tbtn.setAttribute("aria-haspopup","dialog");tbtn.setAttribute("aria-expanded","false");
+    const refreshIcon=()=>{
+      tbtn.innerHTML=iconSvg(iconFor())+'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M5.5 7.5L10 12l4.5-4.5z"/></svg>';
+      const t=[(H.find(x=>x[0]===harness(chat))||H[0])[1],connection.dataset.label||"",selectedExecution(chat)==="computer"?"Computer":"Host",selectedModel(chat,harness(chat))||""].filter(Boolean).join(" · ");
+      tbtn.title=t;tbtn.setAttribute("aria-label","Agent, CLI, host et modèle : "+t);
+    };
+    refreshIcon();
+    const setOpen=open=>{
+      panelWrap.classList.toggle("owv-open",open);tbtn.setAttribute("aria-expanded",String(open));
+      if(open){
+        const bg=d.defaultView.getComputedStyle(d.body).backgroundColor;panelWrap.style.setProperty("--owv-panel-bg",bg&&bg!=="rgba(0, 0, 0, 0)"?bg:"#171717");
+        // A container-query ancestor makes "fixed" relative to itself: measure its origin and compensate.
+        panelWrap.style.left="0px";panelWrap.style.top="0px";panelWrap.style.bottom="auto";
+        const r=tbtn.getBoundingClientRect(),o=panelWrap.getBoundingClientRect(),w=d.defaultView;
+        const L=Math.max(8,Math.min(r.left,w.innerWidth-o.width-8)),T=Math.max(8,r.top-o.height-8);
+        panelWrap.style.left=(L-o.left)+"px";panelWrap.style.top=(T-o.top)+"px";
+      }
+    };
+    tbtn.onclick=e=>{e.preventDefault();e.stopPropagation();setOpen(!panelWrap.classList.contains("owv-open"));};
+    d.addEventListener("pointerdown",e=>{if(!panelWrap.classList.contains("owv-open"))return;if(panelWrap.contains(e.target)||tbtn.contains(e.target)||menu.contains(e.target)||connectionMenu.contains(e.target)||modelMenu?.contains?.(e.target))return;setOpen(false);},true);
+    d.addEventListener("keydown",e=>{if(e.key==="Escape")setOpen(false);},true);
+    const placeButton=()=>{
+      // Two composer copies can exist; only the live (non-inert) one counts.
+      const plus=[...d.querySelectorAll('button[aria-label="More"]')].find(x=>!x.closest("[inert]")&&x.getClientRects().length&&x.closest(".self-end"));
+      if(!plus){return;}
+      const slot=plus.closest("span")||plus.parentElement;
+      if(!slot||!slot.parentElement)return;
+      if(tbtn.previousElementSibling===slot&&tbtn.isConnected)return;
+      slot.parentElement.insertBefore(tbtn,slot.nextSibling);
+    };
+    placeButton();
+    window.__owvRefreshToolbar=()=>{refreshIcon();placeButton();};window.__owvPlaceToolbar=placeButton;
     d.body.append(menu,connectionMenu);
     if(["codex","claude"].includes(harness(chat)))void json("/cockpit-sessions/v1/connections?harness="+encodeURIComponent(harness(chat))).then(response=>{const item=response.items?.find(x=>x.id===selectedConnection(chat,harness(chat)))||response.items?.[0];if(item){if(!selectedConnection(chat,harness(chat)))setConnection(chat,harness(chat),item.id);connection.dataset.label=item.label;label();}}).catch(()=>{});
     // Keep the Open WebUI model button and its visual language, but route its
@@ -791,7 +843,8 @@
     frames.forEach((f) => {
       try {
         mount(f);
-      } catch {}
+        window.__owvPlaceToolbar?.();
+      } catch (error) { if(!window.__owvErrLogged){window.__owvErrLogged=1;console.error('[owv-harness]',error&&error.stack||error);} }
     });
   }
   const observer = new MutationObserver(tick);
