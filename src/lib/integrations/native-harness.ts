@@ -20,10 +20,11 @@ export type NativeHarness = {
 };
 
 const COCKPIT_ORIGIN = 'https://cockpit.dev.4u-corp.com';
+const AGENCY_ORIGIN = 'https://agency-os-v2.dev.4u-corp.com';
 
 export function mountNativeHarness(chat: () => string): NativeHarness | null {
  if (window.top !== window) {
-  const trustedCockpit = isHermesCockpitFrame() || window.location.ancestorOrigins?.[0] === COCKPIT_ORIGIN;
+  const trustedCockpit = isHermesCockpitFrame() || [COCKPIT_ORIGIN, AGENCY_ORIGIN].includes(window.location.ancestorOrigins?.[0]) || window.name === 'owv-pane';
   if (!trustedCockpit) {
    try { if (!(new URL(location.href).searchParams.has('cockpit') || (window.frameElement as HTMLElement | null)?.dataset.hermesCockpitChat === '1') || window.parent.location.origin !== location.origin) return null; }
    catch { return null; }
@@ -37,7 +38,7 @@ export function mountNativeHarness(chat: () => string): NativeHarness | null {
  (window as any).owvNativeHarness = runtime;
  runtime.ready = new Promise((resolve, reject) => {
   const script = document.createElement('script');
-  script.src = '/harness/harness-ui.js?v=native-20261002-workspace-lifecycle';
+  script.src = '/harness/harness-ui.js?v=native-20261217-project-workdir';
   (script as any).__owvNativeRuntime = runtime;
   runtime.loader = script;
   script.onload = () => { script.remove(); resolve(); };

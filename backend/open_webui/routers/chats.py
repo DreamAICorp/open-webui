@@ -1322,6 +1322,29 @@ async def compact_chat_by_id(
 ############################
 
 
+@router.get('/in-progress')
+async def get_in_progress_chats(user=Depends(get_verified_user), db: AsyncSession = Depends(get_async_session)):
+    return await Chats.get_in_progress_chats_by_user_id(user.id, db=db)
+
+
+class ArchiveRangeForm(BaseModel):
+    since: int
+    until: int | None = None
+
+
+@router.post('/archive/range')
+async def archive_chats_in_range(
+    request: Request,
+    form_data: ArchiveRangeForm,
+    user=Depends(get_verified_user),
+    db: AsyncSession = Depends(get_async_session),
+):
+    count = await Chats.archive_chats_in_range_by_user_id(user.id, form_data.since, form_data.until, db=db)
+    if count:
+        await publish_event(request, EVENTS.CHAT_ARCHIVED, actor=user, subject_id=user.id, subject_type='user')
+    return {'archived': count}
+
+
 @router.get('/{id}', response_model=ChatResponse | None)
 async def get_chat_by_id(
     id: str,

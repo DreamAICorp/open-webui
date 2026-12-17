@@ -398,3 +398,15 @@ export type SessionUser = {
 	role: string;
 	profile_image_url: string;
 };
+
+// Split view: N extra chat panes (same-origin iframes, each with its own sidebar) next to the main one.
+export const splitView: Writable<{ panes: { id: number; src: string; w: number }[] }> = writable({ panes: [] });
+
+// Equal columns: main chat + n panes share the window; the main chat keeps at least 22rem+sidebar.
+export const balancedPaneWidth = (n: number) =>
+	Math.max(240, Math.min(Math.round(window.innerWidth / (n + 1)), Math.floor((window.innerWidth - 360) / Math.max(1, n))));
+
+export const withBalancedWidths = (panes: { id: number; src: string; w: number }[]) =>
+	panes.map((p) => ({ ...p, w: balancedPaneWidth(panes.length) }));
+
+export const newSplitPane = () => ({ id: Date.now() + Math.floor(Math.random() * 1000), src: '/', w: 0 });
