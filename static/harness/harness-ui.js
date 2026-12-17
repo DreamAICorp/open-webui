@@ -43,6 +43,9 @@
     selectedSource = (id, h) => localStorage.getItem(sourceKey(id, h)) || localStorage.getItem("owv:model-source:" + PROFILE + ":last:" + h) || undefined,
     setSource = (id, h, source) => { localStorage.setItem(sourceKey(id, h), source); localStorage.setItem("owv:model-source:" + PROFILE + ":last:" + h, source); },
     selectedModel = (id, h) => localStorage.getItem(modelKey(id, h)) || localStorage.getItem("owv:model:" + PROFILE + ":last:" + h) || "",
+    effortKey = (id, h) => "owv:effort:" + PROFILE + ":" + id + ":" + h,
+    selectedEffort = (id, h) => localStorage.getItem(effortKey(id, h)) || localStorage.getItem("owv:effort:" + PROFILE + ":last:" + h) || "",
+    setEffort = (id, h, v) => { localStorage.setItem(effortKey(id, h), v || ""); localStorage.setItem("owv:effort:" + PROFILE + ":last:" + h, v || ""); },
     setModel = (id, h, model) => { localStorage.setItem(modelKey(id, h), model || ""); localStorage.setItem("owv:model:" + PROFILE + ":last:" + h, model || ""); };
   const toast = (m) => {
     let x = document.querySelector("#toast");
@@ -126,7 +129,7 @@
     const s = await json("/cockpit-sessions/v1/sessions", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ harness: h, agentId: selection.agentId || selectedAgent() || undefined, model: selection.model || undefined, source: selection.source, sessionId: selection.sessionId || undefined, cockpitHost: PROFILE, executionTarget: ["codex","claude","opencode"].includes(h)?selectedExecution(chat):"host" }),
+      body: JSON.stringify({ harness: h, agentId: selection.agentId || selectedAgent() || undefined, model: selection.model || undefined, effort: selectedEffort(chat,h) || undefined, source: selection.source, sessionId: selection.sessionId || undefined, cockpitHost: PROFILE, executionTarget: ["codex","claude","opencode"].includes(h)?selectedExecution(chat):"host" }),
     });
     localStorage.setItem(key(chat, h), s.id);
     return s.id;
@@ -503,7 +506,7 @@
         {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ text: prompt || "Please inspect the attached files.", model: selection.model || undefined, autonomous,attachments:staged.items.map(file=>file.attachmentId) }),
+          body: JSON.stringify({ text: prompt || "Please inspect the attached files.", model: selection.model || undefined, effort: selectedEffort(chat,h) || undefined, autonomous,attachments:staged.items.map(file=>file.attachmentId) }),
         },
       );
       turn.id = started.turnId;
@@ -720,7 +723,7 @@
     tbtn.id="owv-toolbar-btn";tbtn.type="button";tbtn.setAttribute("aria-haspopup","dialog");tbtn.setAttribute("aria-expanded","false");
     const refreshIcon=()=>{
       tbtn.innerHTML=iconSvg(iconFor())+'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M5.5 7.5L10 12l4.5-4.5z"/></svg>';
-      const t=[(H.find(x=>x[0]===harness(chat))||H[0])[1],connection.dataset.label||"",selectedExecution(chat)==="computer"?"Computer":"Host",selectedModel(chat,harness(chat))||""].filter(Boolean).join(" · ");
+      const t=[(H.find(x=>x[0]===harness(chat))||H[0])[1],connection.dataset.label||"",selectedExecution(chat)==="computer"?"Computer":"Host",selectedModel(chat,harness(chat))||"",selectedEffort(chat,harness(chat))].filter(Boolean).join(" · ");
       tbtn.title=t;tbtn.setAttribute("aria-label","Agent, CLI, host et modèle : "+t);
     };
     refreshIcon();
@@ -730,25 +733,31 @@
     abtn.innerHTML='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01M9.5 16.5h5"/></svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M5.5 7.5L10 12l4.5-4.5z"/></svg>';
     const modeClass={cli:"owv-open",agent:"owv-open-agent"};
     const openMode=()=>panelWrap.classList.contains("owv-open")?"cli":panelWrap.classList.contains("owv-open-agent")?"agent":null;
+    const place=()=>{
+      const mode=openMode();if(!mode)return;
+      const btn=mode==="agent"?abtn:tbtn,w=d.defaultView,narrow=w.innerWidth<640;
+      panelWrap.style.width=narrow?(w.innerWidth-16)+"px":"";
+      panelWrap.style.maxHeight="70vh";panelWrap.style.overflowY="auto";
+      // A container-query ancestor makes "fixed" relative to itself: measure its origin and compensate.
+      panelWrap.style.left="0px";panelWrap.style.top="0px";panelWrap.style.bottom="auto";
+      const r=btn.getBoundingClientRect(),o=panelWrap.getBoundingClientRect();
+      const L=narrow?8:Math.max(8,Math.min(r.left,w.innerWidth-o.width-8)),T=narrow?Math.max(8,w.innerHeight-o.height-8):Math.max(8,r.top-o.height-8);
+      panelWrap.style.left=(L-o.left)+"px";panelWrap.style.top=(T-o.top)+"px";
+    };
     const setOpen=(mode)=>{
       if(mode===true)mode="cli";
       panelWrap.classList.remove("owv-open","owv-open-agent");
       tbtn.setAttribute("aria-expanded","false");abtn.setAttribute("aria-expanded","false");
-      if(mode){
-        const btn=mode==="agent"?abtn:tbtn;
-        panelWrap.classList.add(modeClass[mode]);btn.setAttribute("aria-expanded","true");
-        const bg=d.defaultView.getComputedStyle(d.body).backgroundColor;panelWrap.style.setProperty("--owv-panel-bg",bg&&bg!=="rgba(0, 0, 0, 0)"?bg:"#171717");
-        // A container-query ancestor makes "fixed" relative to itself: measure its origin and compensate.
-        panelWrap.style.left="0px";panelWrap.style.top="0px";panelWrap.style.bottom="auto";
-        const r=btn.getBoundingClientRect(),o=panelWrap.getBoundingClientRect(),w=d.defaultView;
-        const L=Math.max(8,Math.min(r.left,w.innerWidth-o.width-8)),T=Math.max(8,r.top-o.height-8);
-        panelWrap.style.left=(L-o.left)+"px";panelWrap.style.top=(T-o.top)+"px";
-      }
+      if(!mode){panelWrap.style.width="";return;}
+      const btn=mode==="agent"?abtn:tbtn;
+      panelWrap.classList.add(modeClass[mode]);btn.setAttribute("aria-expanded","true");
+      const bg=d.defaultView.getComputedStyle(d.body).backgroundColor;panelWrap.style.setProperty("--owv-panel-bg",bg&&bg!=="rgba(0, 0, 0, 0)"?bg:"#171717");
+      place();
     };
+    d.defaultView.addEventListener("resize",place);d.addEventListener("scroll",e=>{if(!panelWrap.contains(e.target))place();},true);
+    if(d.defaultView.ResizeObserver)new d.defaultView.ResizeObserver(place).observe(panelWrap);
     tbtn.onclick=e=>{e.preventDefault();e.stopPropagation();setOpen(openMode()==="cli"?null:"cli");};
     abtn.onclick=e=>{e.preventDefault();e.stopPropagation();setOpen(openMode()==="agent"?null:"agent");};
-    d.addEventListener("pointerdown",e=>{if(!openMode())return;if(panelWrap.contains(e.target)||tbtn.contains(e.target)||abtn.contains(e.target)||menu.contains(e.target)||connectionMenu.contains(e.target)||modelMenu?.contains?.(e.target))return;setOpen(null);},true);
-    d.addEventListener("keydown",e=>{if(e.key==="Escape")setOpen(null);},true);
     const placeButton=()=>{
       // Two composer copies can exist; only the live (non-inert) one counts.
       const plus=[...d.querySelectorAll('button[aria-label="More"]')].find(x=>!x.closest("[inert]")&&x.getClientRects().length&&x.closest(".self-end"));
@@ -789,12 +798,28 @@
       list.className = "max-h-[26rem] overflow-y-auto p-1";
       list.style.maxHeight = "min(26rem, calc(100vh - 10rem))";
       list.style.overflowY = "auto";
-      modelMenu.append(head, list);
+      const foot = d.createElement("div");
+      foot.className = "flex flex-wrap items-center gap-1 border-t border-gray-100 px-3 py-2 dark:border-gray-800";
+      foot.style.display = "none";
+      modelMenu.append(head, list, foot);
       let mode = "plans", models = [], requestId = 0;
       const render = () => {
         const query = search.value.trim().toLowerCase();
         const chosen = selectedModel(chat, activeHarness);
         const rows = models.filter(model => !query || (model.label + " " + model.id).toLowerCase().includes(query));
+        const cur = models.find(m => m.id === chosen), efforts = cur?.efforts || [];
+        foot.replaceChildren();
+        foot.style.display = efforts.length ? "flex" : "none";
+        if (efforts.length) {
+          const label = d.createElement("span"); label.textContent = "Effort"; label.className = "mr-1 text-xs font-medium text-gray-500"; foot.append(label);
+          const current = selectedEffort(chat, activeHarness);
+          for (const [value, text, hint] of [["", "Auto", cur.defaultEffort ? "Défaut du fournisseur : " + cur.defaultEffort : "Défaut du fournisseur"], ...efforts.map(x => [x.effort, x.effort, x.description || ""])]) {
+            const chip = d.createElement("button"); chip.type = "button"; chip.textContent = text; chip.title = hint; chip.setAttribute("aria-pressed", String(current === value));
+            chip.className = "rounded-lg px-2 py-1 text-xs font-medium " + (current === value ? "bg-violet-500 text-white" : "text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:hover:bg-gray-800 dark:hover:text-white");
+            chip.onclick = e => { e.preventDefault(); e.stopPropagation(); setEffort(chat, activeHarness, value); if (activeHarness === "claude") localStorage.removeItem(key(chat, activeHarness)); toast("Effort " + (value || "auto") + " : appliqué à la prochaine réponse."); render(); position(); window.__owvRefreshToolbar?.(); };
+            foot.append(chip);
+          }
+        }
         list.replaceChildren(...rows.map(model => {
           const option = d.createElement("button"); option.type = "button";
           option.className = "flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left hover:bg-gray-100 dark:hover:bg-gray-800";
@@ -804,7 +829,7 @@
           body.append(title, detail); option.append(body);
           if (model.id === chosen) { const check = d.createElement("span"); check.textContent = "✓"; check.className = "text-sm text-violet-500"; option.append(check); }
           option.addEventListener("click", () => setSource(chat, activeHarness, model.source), true);
-          option.addEventListener("click", e => { e.preventDefault(); e.stopPropagation(); setModel(chat, activeHarness, model.id); localStorage.removeItem(key(chat, activeHarness)); const value=native.querySelector("span.min-w-0") || native.querySelector(".inline-flex"); if(value)value.textContent=model.label || model.id; native.setAttribute('aria-label','Selected model: '+(model.label || model.id)); toast("Modèle sélectionné : la prochaine réponse ouvrira sa session dédiée."); closeModels(); }, true);
+          option.addEventListener("click", e => { e.preventDefault(); e.stopPropagation(); setModel(chat, activeHarness, model.id); localStorage.removeItem(key(chat, activeHarness)); const value=native.querySelector("span.min-w-0") || native.querySelector(".inline-flex"); if(value)value.textContent=model.label || model.id; native.setAttribute('aria-label','Selected model: '+(model.label || model.id)); toast("Modèle sélectionné : la prochaine réponse ouvrira sa session dédiée."); const nextEfforts = (model.efforts || []).map(x => x.effort); if (selectedEffort(chat, activeHarness) && !nextEfforts.includes(selectedEffort(chat, activeHarness))) setEffort(chat, activeHarness, ""); window.__owvRefreshToolbar?.(); closeModels(); }, true);
           return option;
         }));
       };
@@ -828,6 +853,40 @@
     native.addEventListener("click", showModels, options);
     native.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") void showModels(event); }, options);
     d.body.append(modelMenu);
+    // Shared behaviour for every floating menu: close on outside tap or Escape,
+    // close (rather than drift) when the page moves, bottom sheet plus a close
+    // button on narrow screens.
+    const floating=[menu,connectionMenu,modelMenu];
+    for(const m of floating)m.classList.add("owv-float");
+    if(!d.getElementById("owv-float-css")){
+      const st=d.createElement("style");st.id="owv-float-css";
+      st.textContent='@media (max-width:640px){.owv-float{left:.5rem!important;right:.5rem!important;top:auto!important;bottom:.5rem!important;width:auto!important;max-width:none!important;max-height:70vh;overflow-y:auto}}#owv-close{display:none;position:fixed;right:.5rem;z-index:10002;width:2.25rem;height:2.25rem;align-items:center;justify-content:center;border-radius:9999px;border:1px solid rgba(128,128,128,.3);background:var(--owv-panel-bg,#171717);color:inherit;box-shadow:0 4px 16px rgba(0,0,0,.4);font-size:1rem}';
+      d.head.append(st);
+    }
+    const closeBtn=d.getElementById("owv-close")||d.createElement("button");
+    closeBtn.id="owv-close";closeBtn.type="button";closeBtn.textContent="\u2715";closeBtn.setAttribute("aria-label","Fermer");closeBtn.title="Fermer";
+    const isFloatOpen=m=>m.style.display==="block";
+    const closeAll=()=>{for(const m of floating)m.style.display="none";setOpen(null);syncClose();};
+    const syncClose=()=>{
+      const el=[...floating.filter(isFloatOpen),...(openMode()?[panelWrap]:[])][0],w=d.defaultView;
+      if(!el||w.innerWidth>=640){closeBtn.style.display="none";return;}
+      const bg=w.getComputedStyle(d.body).backgroundColor;closeBtn.style.setProperty("--owv-panel-bg",bg&&bg!=="rgba(0, 0, 0, 0)"?bg:"#171717");
+      closeBtn.style.display="inline-flex";closeBtn.style.bottom=Math.min(w.innerHeight-44,w.innerHeight-el.getBoundingClientRect().top+8)+"px";
+    };
+    closeBtn.onclick=e=>{e.preventDefault();e.stopPropagation();closeAll();};
+    if(!closeBtn.isConnected)d.body.append(closeBtn);
+    const anyOpen=()=>floating.some(isFloatOpen)||!!openMode();
+    d.addEventListener("pointerdown",e=>{
+      if(!anyOpen())return;const t=e.target;
+      if(floating.some(m=>m.contains(t))||panelWrap.contains(t)||[b,connection,native,execution,tbtn,abtn,closeBtn].some(x=>x.contains(t)))return;
+      closeAll();
+    },true);
+    d.addEventListener("keydown",e=>{if(e.key==="Escape"&&anyOpen())closeAll();},true);
+    d.defaultView.addEventListener("resize",()=>{for(const m of floating)m.style.display="none";syncClose();});
+    d.addEventListener("scroll",e=>{if(floating.some(m=>m.contains(e.target))||panelWrap.contains(e.target))return;for(const m of floating)m.style.display="none";syncClose();},true);
+    const mo=new d.defaultView.MutationObserver(syncClose);
+    for(const m of floating)mo.observe(m,{attributes:true,attributeFilter:["style"]});
+    mo.observe(panelWrap,{attributes:true,attributeFilter:["class"]});
     if (!STANDALONE) d.addEventListener("keydown", (e) => {
       const input = e.target.closest?.("#chat-input");
       if (
