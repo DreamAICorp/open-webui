@@ -19,9 +19,12 @@ export type NativeHarness = {
  loader?: HTMLScriptElement;
 };
 
+const COCKPIT_ORIGIN = 'https://cockpit.dev.4u-corp.com';
+const AGENCY_ORIGIN = 'https://agency-os-v2.dev.4u-corp.com';
+
 export function mountNativeHarness(chat: () => string): NativeHarness | null {
  if (window.top !== window) {
-  const trustedCockpit = isHermesCockpitFrame();
+  const trustedCockpit = isHermesCockpitFrame() || [COCKPIT_ORIGIN, AGENCY_ORIGIN].includes(window.location.ancestorOrigins?.[0]) || window.name === 'owv-pane';
   if (!trustedCockpit) {
    try { if (!(new URL(location.href).searchParams.has('cockpit') || (window.frameElement as HTMLElement | null)?.dataset.hermesCockpitChat === '1') || window.parent.location.origin !== location.origin) return null; }
    catch { return null; }
@@ -35,7 +38,7 @@ export function mountNativeHarness(chat: () => string): NativeHarness | null {
  (window as any).owvNativeHarness = runtime;
  runtime.ready = new Promise((resolve, reject) => {
   const script = document.createElement('script');
-  script.src = '/harness/harness-ui.js?v=native-20261002-workspace-lifecycle';
+  script.src = '/harness/harness-ui.js?v=native-20261217-draft-per-pane';
   (script as any).__owvNativeRuntime = runtime;
   runtime.loader = script;
   script.onload = () => { script.remove(); resolve(); };
@@ -53,4 +56,10 @@ export function unmountNativeHarness(runtime: NativeHarness | null) {
  runtime.controls?.dispose();
  runtime.disposeCommands?.();
  if ((window as any).owvNativeHarness === runtime) delete (window as any).owvNativeHarness;
+}
+
+/** Draft (unsaved) chat id, unique per page: two panes on a new chat must not share one CLI session through localStorage. */
+export function draftChatId(): string {
+	const w = window as any;
+	return (w.__owvDraftId ||= 'new-' + Math.random().toString(36).slice(2, 8));
 }

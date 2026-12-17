@@ -3,7 +3,7 @@
 	import { toast } from 'svelte-sonner';
 
 	import { getContext, onDestroy, onMount, tick } from 'svelte';
-	import { mountNativeHarness, unmountNativeHarness, type NativeHarness } from '$lib/integrations/native-harness';
+	import { mountNativeHarness, unmountNativeHarness, type NativeHarness, draftChatId} from '$lib/integrations/native-harness';
 	let nativeHarness: NativeHarness | null = null;
 	import { isHermesCockpitFrame } from '$lib/integrations/hermes-embed';
 	let hermesAgent = "";
@@ -1666,7 +1666,7 @@
 	onMount(() => {
 		loading = true;
 		(window as any).owvHarnessChat = harnessChatBridge;
-		nativeHarness = mountNativeHarness(() => $chatId || 'new');
+		nativeHarness = mountNativeHarness(() => $chatId || draftChatId());
 		console.log('mounted');
 		window.addEventListener('message', onMessageHandler);
 		$socket?.on('events', chatEventHandler);
@@ -3207,6 +3207,8 @@
 	};
 
 	const submitHandler = async (userPrompt, { _raw = false } = {}) => {
+		// A turn that ended without finish() (adapter restart, stream error) must not lock the composer forever: only a real pending reply blocks.
+		if (harnessTurnActive && !hasPendingAssistantLeaf()) harnessTurnActive = false;
 		if (harnessTurnActive) {
 			toast.error('Une réponse CLI est déjà en cours.');
 			return;
@@ -3215,7 +3217,7 @@
 		if (nativeHarness) {
 			await nativeHarness.ready;
 			const controls = nativeHarness.controls;
-			if (controls && controls.selected($chatId || 'new') !== 'owv') {
+			if (controls && controls.selected($chatId || draftChatId()) !== 'owv') {
 				if ($temporaryChatEnabled) { toast.error('Enregistre cette conversation avant de lancer un CLI.'); return; }
 				if (files.some(file=>!file.id || file.status === 'uploading' || file.status === 'error')) { toast.error('Attends la fin du téléversement des pièces jointes.'); return; }
 				if (!$chatId) {
@@ -3230,7 +3232,7 @@
             if ($temporaryChatEnabled) { toast.error('Enregistre la conversation avant de contacter un agent.'); return; }
             if (files.length) { toast.error('Les pièces jointes Hermès ne sont pas encore prises en charge.'); return; }
             if (nativeHarness) await nativeHarness.ready;
-            const selection = nativeHarness?.controls?.selection($chatId || 'new');
+            const selection = nativeHarness?.controls?.selection($chatId || draftChatId());
             if (!selection?.source || !['plan','free'].includes(selection.source)) {
                 toast.error('Choisis explicitement un LLM payant ou gratuit dans le sélecteur Modèles.'); return;
             }

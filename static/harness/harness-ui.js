@@ -1,4 +1,14 @@
 (() => {
+
+// Agency OS opens Open WebUI with ?workdir=<project directory>. The query is lost when the SPA changes route,
+// so the first value seen is kept for this tab; the adapter validates it against its allowed roots.
+function projectWorkdir() {
+  try {
+    const fromUrl = new URL(location.href).searchParams.get("workdir");
+    if (fromUrl) sessionStorage.setItem("owv:workdir", fromUrl);
+    return sessionStorage.getItem("owv:workdir") || undefined;
+  } catch { return undefined; }
+}
   const NATIVE_RUNTIME = document.currentScript?.__owvNativeRuntime || window.owvNativeHarness;
   if (NATIVE_RUNTIME?.disposed) return;
   const STANDALONE = !!NATIVE_RUNTIME;
@@ -43,6 +53,9 @@
     selectedSource = (id, h) => localStorage.getItem(sourceKey(id, h)) || localStorage.getItem("owv:model-source:" + PROFILE + ":last:" + h) || undefined,
     setSource = (id, h, source) => { localStorage.setItem(sourceKey(id, h), source); localStorage.setItem("owv:model-source:" + PROFILE + ":last:" + h, source); },
     selectedModel = (id, h) => localStorage.getItem(modelKey(id, h)) || localStorage.getItem("owv:model:" + PROFILE + ":last:" + h) || "",
+    effortKey = (id, h) => "owv:effort:" + PROFILE + ":" + id + ":" + h,
+    selectedEffort = (id, h) => localStorage.getItem(effortKey(id, h)) || localStorage.getItem("owv:effort:" + PROFILE + ":last:" + h) || "",
+    setEffort = (id, h, v) => { localStorage.setItem(effortKey(id, h), v || ""); localStorage.setItem("owv:effort:" + PROFILE + ":last:" + h, v || ""); },
     setModel = (id, h, model) => { localStorage.setItem(modelKey(id, h), model || ""); localStorage.setItem("owv:model:" + PROFILE + ":last:" + h, model || ""); };
   const toast = (m) => {
     let x = document.querySelector("#toast");
@@ -126,7 +139,7 @@
     const s = await json("/cockpit-sessions/v1/sessions", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ harness: h, agentId: selection.agentId || selectedAgent() || undefined, model: selection.model || undefined, source: selection.source, sessionId: selection.sessionId || undefined, cockpitHost: PROFILE, executionTarget: ["codex","claude","opencode"].includes(h)?selectedExecution(chat):"host" }),
+      body: JSON.stringify({ harness: h, agentId: selection.agentId || selectedAgent() || undefined, model: selection.model || undefined, effort: selectedEffort(chat,h) || undefined, source: selection.source, sessionId: selection.sessionId || undefined, cockpitHost: PROFILE, executionTarget: ["codex","claude","opencode"].includes(h)?selectedExecution(chat):"host", workdir: projectWorkdir() }),
     });
     localStorage.setItem(key(chat, h), s.id);
     return s.id;
@@ -503,7 +516,7 @@
         {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ text: prompt || "Please inspect the attached files.", model: selection.model || undefined, autonomous,attachments:staged.items.map(file=>file.attachmentId) }),
+          body: JSON.stringify({ text: prompt || "Please inspect the attached files.", model: selection.model || undefined, effort: selectedEffort(chat,h) || undefined, autonomous,attachments:staged.items.map(file=>file.attachmentId) }),
         },
       );
       turn.id = started.turnId;
@@ -523,6 +536,14 @@
       runningChats.delete(chat);
     }
   }
+    const ICONS={
+      owv:'<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3.2" fill="currentColor"/>',
+      claude:'<g stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4"/></g>',
+      codex:'<path d="M7 9l3.5 3L7 15M12.5 15.5h4.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M7.5 18.5h9.2a4.3 4.3 0 0 0 .9-8.5 5.6 5.6 0 0 0-10.7 1.3A3.6 3.6 0 0 0 7.5 18.5z" fill="none" stroke="currentColor" stroke-width="1.6" opacity=".55"/>',
+      opencode:'<rect x="4" y="3.5" width="16" height="17" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><rect x="9" y="8.5" width="6" height="7" fill="currentColor"/>',
+      deepseek:'<path d="M3.5 13c3-5 9-6.5 13.5-3.5 1.6 1 2.9 1 3.5.5-.2 2.6-2 4.5-4.4 5.2-3.3 1-7.7.4-10-1.4l-2.6-.8z" fill="currentColor"/><circle cx="16.5" cy="11.2" r=".9" fill="var(--owv-icon-bg,#fff)"/>'
+    };
+    const iconSvg=(key,size=18)=>'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="'+size+'" height="'+size+'" aria-hidden="true">'+(ICONS[key]||ICONS.owv)+'</svg>';
   const mounts = new WeakMap();
   const disposeMount = d => { mounts.get(d)?.dispose(); mounts.delete(d); };
   function mount(f) {
@@ -580,6 +601,7 @@
       if(modelValue) modelValue.textContent = model;
       native.setAttribute('aria-label','Selected model: '+model);
       native.title=model;
+      window.__owvRefreshToolbar?.();
     };
     label();
     const menu = d.createElement("div");
@@ -591,7 +613,7 @@
       o.type = "button";
       o.className =
         "flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm font-medium hover:bg-gray-100 dark:hover:bg-gray-800";
-      o.textContent = n;
+      o.innerHTML = iconSvg(v) + '<span>' + n.replace(/&/g,"&amp;").replace(/</g,"&lt;") + '</span>';
       o.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -697,6 +719,66 @@
     for(const control of [b,connection,execution,native]){
       const text=control.querySelector('span.min-w-0');if(text)text.style.cssText='min-width:0;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere';
     }
+    // Composer layout: the Svelte-owned selector bar becomes a popover that opens
+    // from one icon button in the bottom-left toolbar (next to "+").  The bar is
+    // never re-parented; only its CSS changes.
+    const iconFor=()=>{const h=harness(chat);const m=String(selectedModel(chat,h)||"").toLowerCase();return /deepseek/.test(m)?"deepseek":(ICONS[h]?h:"owv");};
+    if(!d.getElementById("owv-toolbar-css")){
+      const st=d.createElement("style");st.id="owv-toolbar-css";
+      st.textContent='[data-owv-composer-controls]:not([data-chat-selector-bar]){display:none}[data-owv-composer-controls]:is(.owv-open,.owv-open-agent):not([data-chat-selector-bar]){display:block;position:fixed;z-index:10001;width:min(24rem,calc(100vw - 1.5rem));padding:.5rem;border-radius:1rem;border:1px solid rgba(128,128,128,.3);background:var(--owv-panel-bg,#171717);box-shadow:0 12px 40px rgba(0,0,0,.45)}[data-owv-composer-controls].owv-open [data-owv-agent]{display:none!important}[data-owv-composer-controls].owv-open-agent [data-chat-selector-bar]>:not([data-owv-agent]){display:none!important}[data-owv-composer-controls]:is(.owv-open,.owv-open-agent) [data-chat-selector-bar]{flex-direction:column!important;align-items:stretch!important;flex-wrap:nowrap!important}[data-owv-composer-controls]:is(.owv-open,.owv-open-agent) [data-chat-selector-bar]>*{flex:0 0 auto!important;width:100%!important}#owv-toolbar-btn,#owv-agent-btn{display:inline-flex;align-items:center;gap:.25rem;height:1.75rem;padding:0 .4rem;border-radius:.5rem;color:inherit;opacity:.8}#owv-toolbar-btn:hover,#owv-toolbar-btn[aria-expanded=true],#owv-agent-btn:hover,#owv-agent-btn[aria-expanded=true]{opacity:1;background:rgba(128,128,128,.18)}';
+      d.head.append(st);
+    }
+    const panelWrap=host.parentElement?.closest("[data-owv-composer-controls]")||host.parentElement;
+    const tbtn=d.getElementById("owv-toolbar-btn")||d.createElement("button");
+    tbtn.id="owv-toolbar-btn";tbtn.type="button";tbtn.setAttribute("aria-haspopup","dialog");tbtn.setAttribute("aria-expanded","false");
+    const refreshIcon=()=>{
+      tbtn.innerHTML=iconSvg(iconFor())+'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M5.5 7.5L10 12l4.5-4.5z"/></svg>';
+      const t=[(H.find(x=>x[0]===harness(chat))||H[0])[1],connection.dataset.label||"",selectedExecution(chat)==="computer"?"Computer":"Host",selectedModel(chat,harness(chat))||"",selectedEffort(chat,harness(chat))].filter(Boolean).join(" · ");
+      tbtn.title=t;tbtn.setAttribute("aria-label","Agent, CLI, host et modèle : "+t);
+    };
+    refreshIcon();
+    const abtn=d.getElementById("owv-agent-btn")||d.createElement("button");
+    abtn.id="owv-agent-btn";abtn.type="button";abtn.setAttribute("aria-haspopup","dialog");abtn.setAttribute("aria-expanded","false");
+    abtn.title="Agent / sous-agent";abtn.setAttribute("aria-label","Agent / sous-agent");
+    abtn.innerHTML='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01M9.5 16.5h5"/></svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M5.5 7.5L10 12l4.5-4.5z"/></svg>';
+    const modeClass={cli:"owv-open",agent:"owv-open-agent"};
+    const openMode=()=>panelWrap.classList.contains("owv-open")?"cli":panelWrap.classList.contains("owv-open-agent")?"agent":null;
+    const place=()=>{
+      const mode=openMode();if(!mode)return;
+      const btn=mode==="agent"?abtn:tbtn,w=d.defaultView,narrow=w.innerWidth<640;
+      panelWrap.style.width=narrow?(w.innerWidth-16)+"px":"";
+      panelWrap.style.maxHeight="70vh";panelWrap.style.overflowY="auto";
+      // A container-query ancestor makes "fixed" relative to itself: measure its origin and compensate.
+      panelWrap.style.left="0px";panelWrap.style.top="0px";panelWrap.style.bottom="auto";
+      const r=btn.getBoundingClientRect(),o=panelWrap.getBoundingClientRect();
+      const L=narrow?8:Math.max(8,Math.min(r.left,w.innerWidth-o.width-8)),T=narrow?Math.max(8,w.innerHeight-o.height-8):Math.max(8,r.top-o.height-8);
+      panelWrap.style.left=(L-o.left)+"px";panelWrap.style.top=(T-o.top)+"px";
+    };
+    const setOpen=(mode)=>{
+      if(mode===true)mode="cli";
+      panelWrap.classList.remove("owv-open","owv-open-agent");
+      tbtn.setAttribute("aria-expanded","false");abtn.setAttribute("aria-expanded","false");
+      if(!mode){panelWrap.style.width="";return;}
+      const btn=mode==="agent"?abtn:tbtn;
+      panelWrap.classList.add(modeClass[mode]);btn.setAttribute("aria-expanded","true");
+      const bg=d.defaultView.getComputedStyle(d.body).backgroundColor;panelWrap.style.setProperty("--owv-panel-bg",bg&&bg!=="rgba(0, 0, 0, 0)"?bg:"#171717");
+      place();
+    };
+    d.defaultView.addEventListener("resize",place);d.addEventListener("scroll",e=>{if(!panelWrap.contains(e.target))place();},true);
+    if(d.defaultView.ResizeObserver)new d.defaultView.ResizeObserver(place).observe(panelWrap);
+    tbtn.onclick=e=>{e.preventDefault();e.stopPropagation();setOpen(openMode()==="cli"?null:"cli");};
+    abtn.onclick=e=>{e.preventDefault();e.stopPropagation();setOpen(openMode()==="agent"?null:"agent");};
+    const placeButton=()=>{
+      // Two composer copies can exist; only the live (non-inert) one counts.
+      const plus=[...d.querySelectorAll('button[aria-label="More"]')].find(x=>!x.closest("[inert]")&&x.getClientRects().length&&x.closest(".self-end"));
+      if(!plus){return;}
+      const slot=plus.closest("span")||plus.parentElement;
+      if(!slot||!slot.parentElement)return;
+      if(tbtn.previousElementSibling===slot&&abtn.previousElementSibling===tbtn&&abtn.isConnected)return;
+      slot.parentElement.insertBefore(tbtn,slot.nextSibling);tbtn.after(abtn);
+    };
+    placeButton();
+    window.__owvRefreshToolbar=()=>{refreshIcon();placeButton();};window.__owvPlaceToolbar=placeButton;
     d.body.append(menu,connectionMenu);
     if(["codex","claude"].includes(harness(chat)))void json("/cockpit-sessions/v1/connections?harness="+encodeURIComponent(harness(chat))).then(response=>{const item=response.items?.find(x=>x.id===selectedConnection(chat,harness(chat)))||response.items?.[0];if(item){if(!selectedConnection(chat,harness(chat)))setConnection(chat,harness(chat),item.id);connection.dataset.label=item.label;label();}}).catch(()=>{});
     // Keep the Open WebUI model button and its visual language, but route its
@@ -726,12 +808,28 @@
       list.className = "max-h-[26rem] overflow-y-auto p-1";
       list.style.maxHeight = "min(26rem, calc(100vh - 10rem))";
       list.style.overflowY = "auto";
-      modelMenu.append(head, list);
+      const foot = d.createElement("div");
+      foot.className = "flex flex-wrap items-center gap-1 border-t border-gray-100 px-3 py-2 dark:border-gray-800";
+      foot.style.display = "none";
+      modelMenu.append(head, list, foot);
       let mode = "plans", models = [], requestId = 0;
       const render = () => {
         const query = search.value.trim().toLowerCase();
         const chosen = selectedModel(chat, activeHarness);
         const rows = models.filter(model => !query || (model.label + " " + model.id).toLowerCase().includes(query));
+        const cur = models.find(m => m.id === chosen), efforts = cur?.efforts || [];
+        foot.replaceChildren();
+        foot.style.display = efforts.length ? "flex" : "none";
+        if (efforts.length) {
+          const label = d.createElement("span"); label.textContent = "Effort"; label.className = "mr-1 text-xs font-medium text-gray-500"; foot.append(label);
+          const current = selectedEffort(chat, activeHarness);
+          for (const [value, text, hint] of [["", "Auto", cur.defaultEffort ? "Défaut du fournisseur : " + cur.defaultEffort : "Défaut du fournisseur"], ...efforts.map(x => [x.effort, x.effort, x.description || ""])]) {
+            const chip = d.createElement("button"); chip.type = "button"; chip.textContent = text; chip.title = hint; chip.setAttribute("aria-pressed", String(current === value));
+            chip.className = "rounded-lg px-2 py-1 text-xs font-medium " + (current === value ? "bg-violet-500 text-white" : "text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:hover:bg-gray-800 dark:hover:text-white");
+            chip.onclick = e => { e.preventDefault(); e.stopPropagation(); setEffort(chat, activeHarness, value); if (activeHarness === "claude") localStorage.removeItem(key(chat, activeHarness)); toast("Effort " + (value || "auto") + " : appliqué à la prochaine réponse."); render(); position(); window.__owvRefreshToolbar?.(); };
+            foot.append(chip);
+          }
+        }
         list.replaceChildren(...rows.map(model => {
           const option = d.createElement("button"); option.type = "button";
           option.className = "flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left hover:bg-gray-100 dark:hover:bg-gray-800";
@@ -741,7 +839,7 @@
           body.append(title, detail); option.append(body);
           if (model.id === chosen) { const check = d.createElement("span"); check.textContent = "✓"; check.className = "text-sm text-violet-500"; option.append(check); }
           option.addEventListener("click", () => setSource(chat, activeHarness, model.source), true);
-          option.addEventListener("click", e => { e.preventDefault(); e.stopPropagation(); setModel(chat, activeHarness, model.id); localStorage.removeItem(key(chat, activeHarness)); const value=native.querySelector("span.min-w-0") || native.querySelector(".inline-flex"); if(value)value.textContent=model.label || model.id; native.setAttribute('aria-label','Selected model: '+(model.label || model.id)); toast("Modèle sélectionné : la prochaine réponse ouvrira sa session dédiée."); closeModels(); }, true);
+          option.addEventListener("click", e => { e.preventDefault(); e.stopPropagation(); setModel(chat, activeHarness, model.id); localStorage.removeItem(key(chat, activeHarness)); const value=native.querySelector("span.min-w-0") || native.querySelector(".inline-flex"); if(value)value.textContent=model.label || model.id; native.setAttribute('aria-label','Selected model: '+(model.label || model.id)); toast("Modèle sélectionné : la prochaine réponse ouvrira sa session dédiée."); const nextEfforts = (model.efforts || []).map(x => x.effort); if (selectedEffort(chat, activeHarness) && !nextEfforts.includes(selectedEffort(chat, activeHarness))) setEffort(chat, activeHarness, ""); window.__owvRefreshToolbar?.(); closeModels(); }, true);
           return option;
         }));
       };
@@ -765,6 +863,40 @@
     native.addEventListener("click", showModels, options);
     native.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") void showModels(event); }, options);
     d.body.append(modelMenu);
+    // Shared behaviour for every floating menu: close on outside tap or Escape,
+    // close (rather than drift) when the page moves, bottom sheet plus a close
+    // button on narrow screens.
+    const floating=[menu,connectionMenu,modelMenu];
+    for(const m of floating)m.classList.add("owv-float");
+    if(!d.getElementById("owv-float-css")){
+      const st=d.createElement("style");st.id="owv-float-css";
+      st.textContent='@media (max-width:640px){.owv-float{left:.5rem!important;right:.5rem!important;top:auto!important;bottom:.5rem!important;width:auto!important;max-width:none!important;max-height:70vh;overflow-y:auto}}#owv-close{display:none;position:fixed;right:.5rem;z-index:10002;width:2.25rem;height:2.25rem;align-items:center;justify-content:center;border-radius:9999px;border:1px solid rgba(128,128,128,.3);background:var(--owv-panel-bg,#171717);color:inherit;box-shadow:0 4px 16px rgba(0,0,0,.4);font-size:1rem}';
+      d.head.append(st);
+    }
+    const closeBtn=d.getElementById("owv-close")||d.createElement("button");
+    closeBtn.id="owv-close";closeBtn.type="button";closeBtn.textContent="\u2715";closeBtn.setAttribute("aria-label","Fermer");closeBtn.title="Fermer";
+    const isFloatOpen=m=>m.style.display==="block";
+    const closeAll=()=>{for(const m of floating)m.style.display="none";setOpen(null);syncClose();};
+    const syncClose=()=>{
+      const el=[...floating.filter(isFloatOpen),...(openMode()?[panelWrap]:[])][0],w=d.defaultView;
+      if(!el||w.innerWidth>=640){closeBtn.style.display="none";return;}
+      const bg=w.getComputedStyle(d.body).backgroundColor;closeBtn.style.setProperty("--owv-panel-bg",bg&&bg!=="rgba(0, 0, 0, 0)"?bg:"#171717");
+      closeBtn.style.display="inline-flex";closeBtn.style.bottom=Math.min(w.innerHeight-44,w.innerHeight-el.getBoundingClientRect().top+8)+"px";
+    };
+    closeBtn.onclick=e=>{e.preventDefault();e.stopPropagation();closeAll();};
+    if(!closeBtn.isConnected)d.body.append(closeBtn);
+    const anyOpen=()=>floating.some(isFloatOpen)||!!openMode();
+    d.addEventListener("pointerdown",e=>{
+      if(!anyOpen())return;const t=e.target;
+      if(floating.some(m=>m.contains(t))||panelWrap.contains(t)||[b,connection,native,execution,tbtn,abtn,closeBtn].some(x=>x.contains(t)))return;
+      closeAll();
+    },true);
+    d.addEventListener("keydown",e=>{if(e.key==="Escape"&&anyOpen())closeAll();},true);
+    d.defaultView.addEventListener("resize",()=>{for(const m of floating)m.style.display="none";syncClose();});
+    d.addEventListener("scroll",e=>{if(floating.some(m=>m.contains(e.target))||panelWrap.contains(e.target))return;for(const m of floating)m.style.display="none";syncClose();},true);
+    const mo=new d.defaultView.MutationObserver(syncClose);
+    for(const m of floating)mo.observe(m,{attributes:true,attributeFilter:["style"]});
+    mo.observe(panelWrap,{attributes:true,attributeFilter:["class"]});
     if (!STANDALONE) d.addEventListener("keydown", (e) => {
       const input = e.target.closest?.("#chat-input");
       if (
@@ -791,7 +923,8 @@
     frames.forEach((f) => {
       try {
         mount(f);
-      } catch {}
+        window.__owvPlaceToolbar?.();
+      } catch (error) { if(!window.__owvErrLogged){window.__owvErrLogged=1;console.error('[owv-harness]',error&&error.stack||error);} }
     });
   }
   const observer = new MutationObserver(tick);
@@ -806,8 +939,9 @@
     promoteDraft(chat) {
       const prefixes=["owv:harness:","owv:connection:","owv:session:","owv:model:","owv:model-source:","owv:execution:"];
       const keys=Array.from({length:localStorage.length},(_,i)=>localStorage.key(i));
-      for(const old of keys)if(prefixes.some(prefix=>old?.startsWith(prefix))&&old.includes(":"+PROFILE+":new")) {
-        const next=old.replace(new RegExp(":new(?=:|$)"),":"+chat);
+      const draft=window.__owvDraftId||"new";
+      for(const old of keys)if(prefixes.some(prefix=>old?.startsWith(prefix))&&old.includes(":"+PROFILE+":"+draft)) {
+        const next=old.replace(":"+draft,":"+chat);
         if(next!==old){localStorage.setItem(next,localStorage.getItem(old));localStorage.removeItem(old);}
       }
     },

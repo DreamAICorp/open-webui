@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { draftChatId } from '$lib/integrations/native-harness';
 	import { resolveLocalizedFunction } from '$lib/utils/localizedContent';
 	import { functions as localizedFunctions } from '$lib/stores';
 	import DOMPurify from 'dompurify';
@@ -920,7 +921,7 @@
 
 	let cliUploadsEnabled = false;
 	const refreshCliUploads = () => {
-		const selected = typeof window !== 'undefined' ? (window as any).owvNativeHarness?.controls?.selected(chatId || 'new') : null;
+		const selected = typeof window !== 'undefined' ? (window as any).owvNativeHarness?.controls?.selected(chatId || draftChatId()) : null;
 		cliUploadsEnabled = !!selected && selected !== 'owv';
 	};
 	$: { chatId; refreshCliUploads(); }
@@ -932,7 +933,7 @@
 			return null;
 		}
 
-		const cliSelected = (window as any).owvNativeHarness?.controls?.selected(chatId || 'new') && (window as any).owvNativeHarness.controls.selected(chatId || 'new') !== 'owv';
+		const cliSelected = (window as any).owvNativeHarness?.controls?.selected(chatId || draftChatId()) && (window as any).owvNativeHarness.controls.selected(chatId || draftChatId()) !== 'owv';
 		const filesystemUploadTerminal = cliSelected ? null : getFilesystemUploadTerminal();
 		if (cliSelected) process = false;
 
@@ -1784,7 +1785,7 @@
                         </div>
                     {/if}
 					<form
-						class="w-full flex flex-col gap-1.5 {recording ? 'hidden' : ''}"
+						class="w-full flex flex-col gap-1.5"
 						on:submit|preventDefault={() => {
 							dispatch('submit', prompt);
 						}}

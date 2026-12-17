@@ -1414,6 +1414,54 @@ class ChatTable:
         except Exception:
             return False
 
+    def _unfinished_assistant_exists(self):
+        return (
+            select(ChatMessage.id)
+            .where(ChatMessage.chat_id == Chat.id)
+            .where(ChatMessage.role == 'assistant')
+            .where(ChatMessage.done.is_(False))
+            .exists()
+        )
+
+    async def archive_chats_in_range_by_user_id(
+        self, user_id: str, since: int, until: int | None = None, db: AsyncSession | None = None
+    ) -> int:
+        """Archive chats last updated in [since, until). Pinned chats and chats with a running reply are kept."""
+        async with get_async_db_context(db) as session:
+            conditions = [
+                Chat.user_id == user_id,
+                Chat.archived.is_not(True),
+                Chat.pinned.is_not(True),
+                Chat.updated_at >= since,
+                ~self._unfinished_assistant_exists(),
+            ]
+            if until is not None:
+                conditions.append(Chat.updated_at < until)
+            result = await session.execute(update(Chat).where(*conditions).values(archived=True))
+            await session.commit()
+            return result.rowcount or 0
+
+    async def get_in_progress_chats_by_user_id(
+        self, user_id: str, active_within: int = 6 * 3600, db: AsyncSession | None = None
+    ) -> list[dict]:
+        # Display filter only: a reply left unfinished for hours is a dead stream, not live work.
+        async with get_async_db_context(db) as session:
+            result = await session.execute(
+                select(Chat.id, Chat.title, Chat.folder_id, Chat.updated_at, Chat.created_at)
+                .where(
+                    Chat.user_id == user_id,
+                    Chat.archived.is_not(True),
+                    Chat.updated_at >= int(time.time()) - active_within,
+                    self._unfinished_assistant_exists(),
+                )
+                .order_by(Chat.updated_at.desc())
+                .limit(200)
+            )
+            return [
+                {'id': r.id, 'title': r.title, 'folder_id': r.folder_id, 'updated_at': r.updated_at, 'created_at': r.created_at}
+                for r in result.all()
+            ]
+
     async def get_archived_chat_list_by_user_id(
         self,
         user_id: str,
