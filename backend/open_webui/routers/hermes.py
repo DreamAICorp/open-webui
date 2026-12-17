@@ -18,6 +18,7 @@ GROUPS={a['id']:a['group'] for a in _catalog}
 ROSTER={a['id']:(a['name'],a['role']) for a in _catalog}
 
 def credentials():
+ if not ROSTER:return {}
  values=os.getenv('HERMES_PROFILE_KEYS','').split(';')
  if len(values)!=len(ROSTER) or not all(values):raise HTTPException(503,'La connexion au runtime Hermès est indisponible.')
  return dict(zip(ROSTER,values,strict=True))
