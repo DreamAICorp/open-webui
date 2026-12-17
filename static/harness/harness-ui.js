@@ -712,7 +712,7 @@
     const iconFor=()=>{const h=harness(chat);const m=String(selectedModel(chat,h)||"").toLowerCase();return /deepseek/.test(m)?"deepseek":(ICONS[h]?h:"owv");};
     if(!d.getElementById("owv-toolbar-css")){
       const st=d.createElement("style");st.id="owv-toolbar-css";
-      st.textContent='[data-owv-composer-controls]:not([data-chat-selector-bar]){display:none}[data-owv-composer-controls].owv-open:not([data-chat-selector-bar]){display:block;position:fixed;z-index:10001;width:min(24rem,calc(100vw - 1.5rem));padding:.5rem;border-radius:1rem;border:1px solid rgba(128,128,128,.3);background:var(--owv-panel-bg,#171717);box-shadow:0 12px 40px rgba(0,0,0,.45)}[data-owv-composer-controls].owv-open [data-chat-selector-bar]{flex-direction:column!important;align-items:stretch!important;flex-wrap:nowrap!important}[data-owv-composer-controls].owv-open [data-chat-selector-bar]>*{flex:0 0 auto!important;width:100%!important}#owv-toolbar-btn{display:inline-flex;align-items:center;gap:.25rem;height:1.75rem;padding:0 .4rem;border-radius:.5rem;color:inherit;opacity:.8}#owv-toolbar-btn:hover,#owv-toolbar-btn[aria-expanded=true]{opacity:1;background:rgba(128,128,128,.18)}';
+      st.textContent='[data-owv-composer-controls]:not([data-chat-selector-bar]){display:none}[data-owv-composer-controls]:is(.owv-open,.owv-open-agent):not([data-chat-selector-bar]){display:block;position:fixed;z-index:10001;width:min(24rem,calc(100vw - 1.5rem));padding:.5rem;border-radius:1rem;border:1px solid rgba(128,128,128,.3);background:var(--owv-panel-bg,#171717);box-shadow:0 12px 40px rgba(0,0,0,.45)}[data-owv-composer-controls].owv-open [data-owv-agent]{display:none!important}[data-owv-composer-controls].owv-open-agent [data-chat-selector-bar]>:not([data-owv-agent]){display:none!important}[data-owv-composer-controls]:is(.owv-open,.owv-open-agent) [data-chat-selector-bar]{flex-direction:column!important;align-items:stretch!important;flex-wrap:nowrap!important}[data-owv-composer-controls]:is(.owv-open,.owv-open-agent) [data-chat-selector-bar]>*{flex:0 0 auto!important;width:100%!important}#owv-toolbar-btn,#owv-agent-btn{display:inline-flex;align-items:center;gap:.25rem;height:1.75rem;padding:0 .4rem;border-radius:.5rem;color:inherit;opacity:.8}#owv-toolbar-btn:hover,#owv-toolbar-btn[aria-expanded=true],#owv-agent-btn:hover,#owv-agent-btn[aria-expanded=true]{opacity:1;background:rgba(128,128,128,.18)}';
       d.head.append(st);
     }
     const panelWrap=host.parentElement?.closest("[data-owv-composer-controls]")||host.parentElement;
@@ -724,28 +724,39 @@
       tbtn.title=t;tbtn.setAttribute("aria-label","Agent, CLI, host et modèle : "+t);
     };
     refreshIcon();
-    const setOpen=open=>{
-      panelWrap.classList.toggle("owv-open",open);tbtn.setAttribute("aria-expanded",String(open));
-      if(open){
+    const abtn=d.getElementById("owv-agent-btn")||d.createElement("button");
+    abtn.id="owv-agent-btn";abtn.type="button";abtn.setAttribute("aria-haspopup","dialog");abtn.setAttribute("aria-expanded","false");
+    abtn.title="Agent / sous-agent";abtn.setAttribute("aria-label","Agent / sous-agent");
+    abtn.innerHTML='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01M9.5 16.5h5"/></svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M5.5 7.5L10 12l4.5-4.5z"/></svg>';
+    const modeClass={cli:"owv-open",agent:"owv-open-agent"};
+    const openMode=()=>panelWrap.classList.contains("owv-open")?"cli":panelWrap.classList.contains("owv-open-agent")?"agent":null;
+    const setOpen=(mode)=>{
+      if(mode===true)mode="cli";
+      panelWrap.classList.remove("owv-open","owv-open-agent");
+      tbtn.setAttribute("aria-expanded","false");abtn.setAttribute("aria-expanded","false");
+      if(mode){
+        const btn=mode==="agent"?abtn:tbtn;
+        panelWrap.classList.add(modeClass[mode]);btn.setAttribute("aria-expanded","true");
         const bg=d.defaultView.getComputedStyle(d.body).backgroundColor;panelWrap.style.setProperty("--owv-panel-bg",bg&&bg!=="rgba(0, 0, 0, 0)"?bg:"#171717");
         // A container-query ancestor makes "fixed" relative to itself: measure its origin and compensate.
         panelWrap.style.left="0px";panelWrap.style.top="0px";panelWrap.style.bottom="auto";
-        const r=tbtn.getBoundingClientRect(),o=panelWrap.getBoundingClientRect(),w=d.defaultView;
+        const r=btn.getBoundingClientRect(),o=panelWrap.getBoundingClientRect(),w=d.defaultView;
         const L=Math.max(8,Math.min(r.left,w.innerWidth-o.width-8)),T=Math.max(8,r.top-o.height-8);
         panelWrap.style.left=(L-o.left)+"px";panelWrap.style.top=(T-o.top)+"px";
       }
     };
-    tbtn.onclick=e=>{e.preventDefault();e.stopPropagation();setOpen(!panelWrap.classList.contains("owv-open"));};
-    d.addEventListener("pointerdown",e=>{if(!panelWrap.classList.contains("owv-open"))return;if(panelWrap.contains(e.target)||tbtn.contains(e.target)||menu.contains(e.target)||connectionMenu.contains(e.target)||modelMenu?.contains?.(e.target))return;setOpen(false);},true);
-    d.addEventListener("keydown",e=>{if(e.key==="Escape")setOpen(false);},true);
+    tbtn.onclick=e=>{e.preventDefault();e.stopPropagation();setOpen(openMode()==="cli"?null:"cli");};
+    abtn.onclick=e=>{e.preventDefault();e.stopPropagation();setOpen(openMode()==="agent"?null:"agent");};
+    d.addEventListener("pointerdown",e=>{if(!openMode())return;if(panelWrap.contains(e.target)||tbtn.contains(e.target)||abtn.contains(e.target)||menu.contains(e.target)||connectionMenu.contains(e.target)||modelMenu?.contains?.(e.target))return;setOpen(null);},true);
+    d.addEventListener("keydown",e=>{if(e.key==="Escape")setOpen(null);},true);
     const placeButton=()=>{
       // Two composer copies can exist; only the live (non-inert) one counts.
       const plus=[...d.querySelectorAll('button[aria-label="More"]')].find(x=>!x.closest("[inert]")&&x.getClientRects().length&&x.closest(".self-end"));
       if(!plus){return;}
       const slot=plus.closest("span")||plus.parentElement;
       if(!slot||!slot.parentElement)return;
-      if(tbtn.previousElementSibling===slot&&tbtn.isConnected)return;
-      slot.parentElement.insertBefore(tbtn,slot.nextSibling);
+      if(tbtn.previousElementSibling===slot&&abtn.previousElementSibling===tbtn&&abtn.isConnected)return;
+      slot.parentElement.insertBefore(tbtn,slot.nextSibling);tbtn.after(abtn);
     };
     placeButton();
     window.__owvRefreshToolbar=()=>{refreshIcon();placeButton();};window.__owvPlaceToolbar=placeButton;

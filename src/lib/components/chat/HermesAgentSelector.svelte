@@ -12,7 +12,7 @@
   } catch { unavailable = true; }
  });
 </script>
-<label class="flex min-w-0 items-center gap-2 rounded-lg px-2 py-1 text-[0.8125rem] text-gray-600 dark:text-gray-300" title="Choisir un agent indépendamment du modèle LLM">
+<label data-owv-agent class="flex min-w-0 items-center gap-2 rounded-lg px-2 py-1 text-[0.8125rem] text-gray-600 dark:text-gray-300" title="Choisir un agent indépendamment du modèle LLM">
  <span class="shrink-0">Agent / sous-agent</span>
  <select aria-label="Agent / sous-agent" bind:value disabled={disabled || unavailable} class="min-w-0 rounded-lg border border-gray-200 bg-transparent px-2 py-1 dark:border-gray-700">
   <option value="">Aucun agent</option>
