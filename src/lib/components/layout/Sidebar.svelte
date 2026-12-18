@@ -14,6 +14,9 @@
 		folders as _folders,
 		showSidebar,
 		showSearch,
+		splitView,
+		newSplitPane,
+		withBalancedWidths,
 		mobile,
 		pinnedChats,
 		pinnedNotes,
@@ -652,6 +655,8 @@
 		}
 	});
 
+	const paneFrame = typeof window !== 'undefined' && window.self !== window.top && window.name === 'owv-pane';
+
 	onMount(async () => {
 		try {
 			const width = Number(localStorage.getItem('sidebarWidth'));
@@ -665,7 +670,7 @@
 			document.documentElement.style.setProperty('--sidebar-width', `${w}px`);
 		});
 
-		showSidebar.set(!$mobile ? localStorage.sidebar === 'true' : false);
+		showSidebar.set(paneFrame ? false : !$mobile ? localStorage.sidebar === 'true' : false);
 
 		const unsubscribers = [
 			mobile.subscribe((value) => {
@@ -681,7 +686,7 @@
 				}
 			}),
 			showSidebar.subscribe(async (value) => {
-				localStorage.sidebar = value;
+				if (!paneFrame) localStorage.sidebar = value;
 
 				// nav element is not available on the first render
 				const navElement = document.getElementsByTagName('nav')[0];
@@ -1248,6 +1253,27 @@
 									<div class=" self-center text-[0.8125rem] leading-5">{$i18n.t('Search')}</div>
 								</div>
 								<HotkeyHint name="search" className=" hover-reveal " />
+							</button>
+						</div>
+
+						<div class="px-1 flex justify-center text-gray-700 dark:text-gray-300">
+							<button
+								id="sidebar-split-button"
+								class="group grow flex items-center space-x-2 rounded-xl px-2 py-1.5 hover:bg-gray-100 dark:hover:bg-gray-900 transition outline-none"
+								on:click={() => {
+									// Inside a pane the button asks the top window to add one more pane.
+									if (window.name === 'owv-pane') window.parent.postMessage({ type: 'owv-split-add' }, window.location.origin);
+									else splitView.update((v) => ({ panes: withBalancedWidths([...v.panes, newSplitPane()]) }));
+								}}
+								draggable="false"
+								aria-label={$i18n.t('Vue scindée')}
+							>
+								<div class="self-center flex size-4 shrink-0 items-center justify-center">
+									<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" class="size-4"><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M12 4v16" /></svg>
+								</div>
+								<div class="flex flex-1 self-center translate-y-[0.5px]">
+									<div class=" self-center text-[0.8125rem] leading-5">{$i18n.t('Vue scindée')}</div>
+								</div>
 							</button>
 						</div>
 
