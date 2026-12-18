@@ -204,13 +204,7 @@ function projectWorkdir() {
   }
   async function events(f, sid, pending, turn, onReady = () => {}, replay = false, initialText = "") {
     const eventChat=f?idOf(f):null;
-    const r = await fetch(
-      "/cockpit-sessions/v1/sessions/" + encodeURIComponent(sid) + "/events?tail=" + (replay ? "0" : "1"),
-      { credentials: "include", headers: AUTH() },
-    );
-    if (!r.ok) throw Error("Flux de session indisponible");
-    onReady();
-    const reader = r.body.getReader(), dec = new TextDecoder();
+    const dec = new TextDecoder();
     let buf = "", text = "", draft = "", activeMessageId = null, lastActivity = Date.now(), done = false, providerStatus = "";
     const completedMessages = initialText ? [initialText] : [];
     const activityStates = new Map();
@@ -257,19 +251,57 @@ function projectWorkdir() {
       else pending.textContent = label;
       pending.scrollIntoView({ block: "end" });
     }, 5000);
+    let lastSeq = 0, reconnects = 0, emptyStreams = 0, fatal = false;
     try {
       for (;;) {
-        const x = await reader.read();
-        if (x.done) break;
-        buf += dec.decode(x.value, { stream: true });
-        let i;
-        while ((i = buf.indexOf("\n\n")) >= 0) {
-          const block = buf.slice(0, i);
-          buf = buf.slice(i + 2);
-          for (const line of block.split("\n")) {
-            if (!line.startsWith("data: ")) continue;
+        let r;
+        try {
+          const after = lastSeq ? "&after=" + lastSeq : "";
+          r = await fetch(
+            "/cockpit-sessions/v1/sessions/" + encodeURIComponent(sid) + "/events?tail=" + (replay && !lastSeq ? "0" : "1") + after,
+            { credentials: "include", headers: AUTH() },
+          );
+          if (!r.ok) throw Error("Flux de session indisponible");
+        } catch (error) {
+          if (++reconnects > 15) throw Error("Connexion au service des sessions perdue.");
+          status("Reconnexion au flux…");
+          await new Promise(resolve => setTimeout(resolve, Math.min(3000, 300 * reconnects)));
+          continue;
+        }
+        const reconnected = reconnects > 0;
+        onReady(); reconnects = 0;
+        const reader = r.body.getReader();
+        let gotEvent = false;
+        let lostTimer = null;
+        if (reconnected && lastSeq > 0 && turn.id) {
+          lostTimer = setTimeout(async () => {
+            if (gotEvent || done) return;
             try {
-              const e = JSON.parse(line.slice(6));
+              const state = await json("/cockpit-sessions/v1/sessions/" + encodeURIComponent(sid));
+              if (state.busy === false) {
+                fatal = true;
+                pending.textContent = "Erreur : le tour a été interrompu (session du moteur relancée). Renvoie ton message.";
+                await reader.cancel().catch(() => {});
+              }
+            } catch {}
+          }, 2500);
+        }
+        try {
+          for (;;) {
+            const x = await reader.read();
+            if (x.done) break;
+            buf += dec.decode(x.value, { stream: true });
+            let i;
+            while ((i = buf.indexOf("\n\n")) >= 0) {
+              const block = buf.slice(0, i);
+              buf = buf.slice(i + 2);
+              for (const line of block.split("\n")) {
+                if (line.startsWith("id: ")) { const n = Number(line.slice(4)); if (Number.isFinite(n)) lastSeq = n; continue; }
+                if (!line.startsWith("data: ")) continue;
+                gotEvent = true;
+                if (lostTimer) { clearTimeout(lostTimer); lostTimer = null; }
+                try {
+                  const e = JSON.parse(line.slice(6));
               lastActivity = Date.now();
               if(e.method==="adapter/request"&&f){void showRequest(f,sid,e.params,eventChat).catch(error=>toast(error.message));status("Le CLI attend une autorisation ou une réponse.");continue;}
               if(e.method==="adapter/request-resolved"&&f){f.contentDocument?.getElementById("owv-request-"+e.params.requestId)?.remove();continue;}
@@ -395,15 +427,24 @@ function projectWorkdir() {
                 if (draft) commitMessage(draft);
                 if (!text) pending.textContent = "Travail terminé.";
               }
-            } catch {}
+                } catch {}
+              }
+            }
           }
+        } catch (error) {
+          // network drop while reading the stream: reconnect below with the last event id
+        } finally {
+          if (lostTimer) clearTimeout(lostTimer);
+          await reader.cancel().catch(() => {});
         }
+        if (done || fatal) return;
+        if (gotEvent) emptyStreams = 0; else if (++emptyStreams > 10) throw Error("Flux de session interrompu.");
+        status("Reconnexion au flux…");
+        await new Promise(resolve => setTimeout(resolve, 500));
       }
-      if (!text && pending) pending.textContent = "Flux interrompu avant la réponse finale.";
     } finally {
       done = true;
       clearInterval(heartbeat);
-      await reader.cancel().catch(() => {});
     }
   }
   window.owvHarnessSession = { ensure, harness };
