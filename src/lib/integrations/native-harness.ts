@@ -19,9 +19,11 @@ export type NativeHarness = {
  loader?: HTMLScriptElement;
 };
 
+const COCKPIT_ORIGIN = 'https://cockpit.dev.4u-corp.com';
+
 export function mountNativeHarness(chat: () => string): NativeHarness | null {
  if (window.top !== window) {
-  const trustedCockpit = isHermesCockpitFrame();
+  const trustedCockpit = isHermesCockpitFrame() || window.location.ancestorOrigins?.[0] === COCKPIT_ORIGIN;
   if (!trustedCockpit) {
    try { if (!(new URL(location.href).searchParams.has('cockpit') || (window.frameElement as HTMLElement | null)?.dataset.hermesCockpitChat === '1') || window.parent.location.origin !== location.origin) return null; }
    catch { return null; }

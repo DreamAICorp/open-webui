@@ -72,6 +72,9 @@ router = APIRouter()
 MAX_FILE_SIZE_MB: int = 20
 MAX_FILE_SIZE: int = MAX_FILE_SIZE_MB * 1024 * 1024
 CLI_VIEWER_VOICE_GATEWAY_URL = os.getenv('CLI_VIEWER_VOICE_GATEWAY_URL', 'http://100.88.55.69:8789').rstrip('/')
+CLI_VIEWER_VOICE_GATEWAY_HEADERS = (
+    {'Authorization': f'Bearer {os.environ["CLI_VIEWER_VOICE_GATEWAY_TOKEN"]}'} if os.getenv('CLI_VIEWER_VOICE_GATEWAY_TOKEN') else {}
+)
 AZURE_MAX_FILE_SIZE_MB: int = 200
 AZURE_MAX_FILE_SIZE: int = AZURE_MAX_FILE_SIZE_MB * 1024 * 1024
 
@@ -598,6 +601,7 @@ async def _tts_cliviewer(request, payload, file_path, file_body_path, user):
     async with session.post(
         f'{CLI_VIEWER_VOICE_GATEWAY_URL}/api/voice/speak',
         json={'text': text, 'voice': voice, 'language': (voice or 'fr')[:2], 'rate': 1.0},
+        headers=CLI_VIEWER_VOICE_GATEWAY_HEADERS,
         timeout=aiohttp.ClientTimeout(total=90),
     ) as response:
         if response.status != 200:
@@ -1388,7 +1392,7 @@ async def cliviewer_transcription(
     try:
         session = await get_session()
         async with session.post(
-            f'{CLI_VIEWER_VOICE_GATEWAY_URL}/api/voice/turn', data=form,
+            f'{CLI_VIEWER_VOICE_GATEWAY_URL}/api/voice/turn', data=form, headers=CLI_VIEWER_VOICE_GATEWAY_HEADERS,
             ssl=AIOHTTP_CLIENT_SESSION_SSL, timeout=aiohttp.ClientTimeout(total=90),
         ) as response:
             data = await response.json(content_type=None)
@@ -1485,7 +1489,7 @@ async def get_available_voices(request) -> dict:
 
     if engine == 'cliviewer':
         session = await get_session()
-        async with session.get(f'{CLI_VIEWER_VOICE_GATEWAY_URL}/api/voice/languages', timeout=_timeout) as response:
+        async with session.get(f'{CLI_VIEWER_VOICE_GATEWAY_URL}/api/voice/languages', headers=CLI_VIEWER_VOICE_GATEWAY_HEADERS, timeout=_timeout) as response:
             if response.status != 200:
                 raise HTTPException(502, 'CLI Viewer voice catalogue unavailable')
             catalogue = await response.json()
