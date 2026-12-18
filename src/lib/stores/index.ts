@@ -399,8 +399,45 @@ export type SessionUser = {
 	profile_image_url: string;
 };
 
-// Split view: N extra chat panes (same-origin iframes, each with its own sidebar) next to the main one.
-export const splitView: Writable<{ panes: { id: number; src: string; w: number }[] }> = writable({ panes: [] });
+// Split view: N extra chat panes (same-origin iframes) next to the main one.
+// Panes are saved per browser so a refresh restores the layout and each pane's
+// current route (chat id included).
+const SPLIT_VIEW_KEY = 'owv:splitView';
+
+export const splitView: Writable<{ panes: { id: number; src: string; w: number }[] }> = writable(
+	(() => {
+		if (typeof localStorage === 'undefined') return { panes: [] };
+		try {
+			const raw = JSON.parse(localStorage.getItem(SPLIT_VIEW_KEY) || 'null');
+			const maxWidth = Math.max(240, (typeof window !== 'undefined' ? window.innerWidth : 1200) - 320);
+			const panes = (Array.isArray(raw?.panes) ? raw.panes : [])
+				.filter(
+					(p: any) =>
+						p &&
+						Number.isFinite(p.id) &&
+						typeof p.src === 'string' &&
+						p.src.startsWith('/') &&
+						!p.src.startsWith('//') &&
+						p.src.length <= 2000 &&
+						Number.isFinite(p.w) &&
+						p.w >= 240
+				)
+				.slice(0, 8)
+				.map((p: any) => ({ id: p.id, src: p.src, w: Math.min(p.w, maxWidth) }));
+			return { panes };
+		} catch {
+			return { panes: [] };
+		}
+	})()
+);
+
+if (typeof localStorage !== 'undefined') {
+	splitView.subscribe((value) => {
+		try {
+			localStorage.setItem(SPLIT_VIEW_KEY, JSON.stringify(value));
+		} catch {}
+	});
+}
 
 // Equal columns: main chat + n panes share the window; the main chat keeps at least 22rem+sidebar.
 export const balancedPaneWidth = (n: number) =>

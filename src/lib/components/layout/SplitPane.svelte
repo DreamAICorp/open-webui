@@ -80,6 +80,7 @@
 			>
 			<iframe
 				name="owv-pane"
+				data-pane-id={pane.id}
 				title={`${$i18n.t('Panneau')} ${i + 2}`}
 				src={pane.src}
 				class="min-h-0 w-full flex-1 border-0 {dragging ? 'pointer-events-none' : ''}"

@@ -657,6 +657,8 @@
 		}
 	});
 
+	const paneFrame = typeof window !== 'undefined' && window.self !== window.top && window.name === 'owv-pane';
+
 	onMount(async () => {
 		try {
 			const width = Number(localStorage.getItem('sidebarWidth'));
@@ -670,7 +672,7 @@
 			document.documentElement.style.setProperty('--sidebar-width', `${w}px`);
 		});
 
-		showSidebar.set(!$mobile ? localStorage.sidebar === 'true' : false);
+		showSidebar.set(paneFrame ? false : !$mobile ? localStorage.sidebar === 'true' : false);
 
 		const unsubscribers = [
 			mobile.subscribe((value) => {
@@ -686,7 +688,7 @@
 				}
 			}),
 			showSidebar.subscribe(async (value) => {
-				localStorage.sidebar = value;
+				if (!paneFrame) localStorage.sidebar = value;
 
 				// nav element is not available on the first render
 				const navElement = document.getElementsByTagName('nav')[0];

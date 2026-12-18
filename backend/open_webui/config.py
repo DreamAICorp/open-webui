@@ -97,25 +97,31 @@ async def import_legacy_config_json():
 
 STATIC_DIR = Path(os.getenv('STATIC_DIR', OPEN_WEBUI_DIR / 'static')).resolve()
 
-try:
-    if STATIC_DIR.exists():
-        for item in STATIC_DIR.iterdir():
-            if item.is_file() or item.is_symlink():
-                try:
-                    item.unlink()
-                except Exception as e:
-                    pass
-except Exception as e:
-    pass
+# Only replace the served static files when a built frontend exists. In the
+# mounted HMR dev lane there is no build dir: wiping STATIC_DIR here emptied
+# /data/static (user.png, favicons) on every backend reload.
+FRONTEND_STATIC_DIR = FRONTEND_BUILD_DIR / 'static'
 
-for file_path in (FRONTEND_BUILD_DIR / 'static').glob('**/*'):
-    if file_path.is_file():
-        target_path = STATIC_DIR / file_path.relative_to((FRONTEND_BUILD_DIR / 'static'))
-        target_path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            shutil.copyfile(file_path, target_path)
-        except Exception as e:
-            logging.error(f'An error occurred: {e}')
+if FRONTEND_STATIC_DIR.is_dir():
+    try:
+        if STATIC_DIR.exists():
+            for item in STATIC_DIR.iterdir():
+                if item.is_file() or item.is_symlink():
+                    try:
+                        item.unlink()
+                    except Exception as e:
+                        pass
+    except Exception as e:
+        pass
+
+    for file_path in FRONTEND_STATIC_DIR.glob('**/*'):
+        if file_path.is_file():
+            target_path = STATIC_DIR / file_path.relative_to(FRONTEND_STATIC_DIR)
+            target_path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                shutil.copyfile(file_path, target_path)
+            except Exception as e:
+                logging.error(f'An error occurred: {e}')
 
 # LICENSE covers copied Open WebUI logo/favicon assets.
 # Do not alter, remove, obscure, or replace them except as LICENSE permits:

@@ -46,8 +46,19 @@
 	import Sidebar from '$lib/components/layout/Sidebar.svelte';
 	import SplitPane from '$lib/components/layout/SplitPane.svelte';
 
-	// The second pane is this same app inside a named iframe: it hides its own sidebar.
+	// The second pane is this same app inside a named iframe.
 	const isPane = typeof window !== 'undefined' && window.self !== window.top && window.name === 'owv-pane';
+
+	// Tell the top window which route this pane shows so split view persistence
+	// can restore the exact chat in each pane after a reload.
+	$: if (isPane && $page?.url) {
+		try {
+			window.parent.postMessage(
+				{ type: 'owv-pane-location', pathname: $page.url.pathname },
+				window.location.origin
+			);
+		} catch {}
+	}
 	import SettingsModal from '$lib/components/chat/SettingsModal.svelte';
 	import ChangelogModal from '$lib/components/ChangelogModal.svelte';
 	import AccountPending from '$lib/components/layout/Overlay/AccountPending.svelte';
@@ -218,10 +229,22 @@
 	};
 
 	onMount(async () => {
-		// A pane's own "Vue scindée" button asks the top window to add one more pane.
 		const onSplitMessage = (e: MessageEvent) => {
-			if (!isPane && e.origin === window.location.origin && e.data?.type === 'owv-split-add')
+			if (isPane || e.origin !== window.location.origin) return;
+			if (e.data?.type === 'owv-split-add') {
 				splitView.update((v) => ({ panes: withBalancedWidths([...v.panes, newSplitPane()]) }));
+			} else if (e.data?.type === 'owv-pane-location') {
+				const path = e.data.pathname;
+				if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//') || path.length > 2000) return;
+				const frame = [...document.querySelectorAll<HTMLIFrameElement>('[data-split-pane] iframe')].find(
+					(f) => f.contentWindow === e.source
+				);
+				const id = frame ? Number(frame.dataset.paneId) : NaN;
+				if (!Number.isFinite(id)) return;
+				splitView.update((v) => ({
+					panes: v.panes.map((p) => (p.id === id && p.src !== path ? { ...p, src: path } : p))
+				}));
+			}
 		};
 		window.addEventListener('message', onSplitMessage);
 		if ($user === undefined || $user === null) {
@@ -455,7 +478,6 @@
 		<div
 			class=" text-gray-700 dark:text-gray-100 bg-white dark:bg-gray-900 h-screen max-h-[100dvh] overflow-auto flex flex-row justify-end"
 			style:padding-right={!isPane && $splitView.panes.length ? `${$splitView.panes.reduce((n, p) => n + p.w, 0)}px` : null}
-			style:justify-content={!isPane && $splitView.panes.length ? 'flex-start' : null}
 		>
 			{#if !['user', 'admin'].includes($user?.role)}
 				<AccountPending />
