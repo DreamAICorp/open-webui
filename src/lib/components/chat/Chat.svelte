@@ -1571,6 +1571,7 @@
 	// The cockpit writes through the native history, never through a parallel DOM
 	// or an independent chat snapshot that a later native save could overwrite.
 	let harnessTurnActive = false;
+	let harnessTurnChatId: string | null = null;
 	const harnessTurn = (boundChatId: string, assistantId: string) => {
 		let boundHistory = history, closed = false;
 		if ($chatId === boundChatId) eventTarget.dispatchEvent(new CustomEvent('chat:start',{detail:{id:assistantId}}));
@@ -1614,29 +1615,35 @@
 					const result = await fetch(`${WEBUI_API_BASE_URL}/chats/${encodeURIComponent(boundChatId)}/messages/${assistantId}`,{method:'POST',headers:{'content-type':'application/json',authorization:`Bearer ${localStorage.token}`},body:JSON.stringify({content,done:true,statusHistory:[],...(boundHistory.messages[assistantId].cliActivities ? {cliActivities:boundHistory.messages[assistantId].cliActivities} : {})})});
 					if (!result.ok) throw new Error('Échec de sauvegarde de la réponse CLI.');
 					if (window.parent !== window) window.parent.postMessage({type:'hermes-chat-saved',agentId:boundHistory.messages[assistantId].hermesAgentId,chatId:boundChatId},"https://agency.dev.4u-corp.com");
-				} finally {harnessTurnActive = false;}
+				} finally {harnessTurnActive = false; harnessTurnChatId = null;}
 			}
 		};
 	};
 	const harnessChatBridge = {
 		version: 1,
 		async resume(request: {chatId: string; messageId: string}) {
+			if (harnessTurnActive && harnessTurnChatId && harnessTurnChatId !== request.chatId) { harnessTurnActive = false; harnessTurnChatId = null; }
 			if (request.chatId !== $chatId || $temporaryChatEnabled || harnessTurnActive) throw new Error('Conversation indisponible ou réponse déjà suivie.');
 			const message = history.messages[request.messageId];
 			if (!message || message.role !== 'assistant') throw new Error('Réponse Codex à reprendre introuvable.');
 			harnessTurnActive = true;
+			harnessTurnChatId = request.chatId;
 			return {...harnessTurn($chatId,request.messageId),content:message.content || ''};
 		},
 		async resumeLatest(request: {chatId: string}) {
+			if (harnessTurnActive && harnessTurnChatId && harnessTurnChatId !== request.chatId) { harnessTurnActive = false; harnessTurnChatId = null; }
 			if (request.chatId !== $chatId || $temporaryChatEnabled || harnessTurnActive) throw new Error('Conversation indisponible ou réponse déjà suivie.');
 			const messageId = history.currentId;
 			const message = history.messages[messageId];
 			if (!messageId || !message || message.role !== 'assistant') throw new Error('Dernière réponse Codex introuvable.');
 			harnessTurnActive = true;
+			harnessTurnChatId = request.chatId;
 			return {...harnessTurn($chatId,messageId),content:message.content || ''};
 		},
 		async begin(request: {chatId: string; prompt: string; model: string; name: string; agentId?: string; files?: any[]}) {
-			if (request.chatId !== $chatId || $temporaryChatEnabled || harnessTurnActive || hasPendingAssistantLeaf()) {
+			if (harnessTurnActive && harnessTurnChatId && harnessTurnChatId !== request.chatId) { harnessTurnActive = false; harnessTurnChatId = null; }
+			const hasActiveNativeTask = typeof taskIds !== 'undefined' && (taskIds?.length ?? 0) > 0;
+			if (request.chatId !== $chatId || $temporaryChatEnabled || harnessTurnActive || (hasPendingAssistantLeaf() && hasActiveNativeTask)) {
 				throw new Error('Conversation indisponible ou réponse déjà en cours.');
 			}
 			if ((!request.prompt?.trim() && !request.files?.length) || !request.model) throw new Error('Tour CLI invalide.');
@@ -1644,11 +1651,18 @@
 			const userId = uuidv4(), assistantId = uuidv4(), parentId = history.currentId;
 			const timestamp = Math.floor(Date.now() / 1000);
 			const messages = {...history.messages};
+			// Close any orphaned assistant leaf left unclosed by a reaped/interrupted CLI turn so it does not brick future sends.
+			for (const [id, msg] of Object.entries(messages) as [string, any][]) {
+				if (msg?.role === 'assistant' && !msg.done && (msg.childrenIds?.length ?? 0) === 0) {
+					messages[id] = {...msg, done: true, statusHistory: []};
+				}
+			}
 			if (parentId && messages[parentId]) messages[parentId] = {...messages[parentId], childrenIds:[...(messages[parentId].childrenIds || []), userId]};
 			messages[userId] = {id:userId,parentId,childrenIds:[assistantId],role:'user',content:request.prompt,timestamp,models:[request.model],...(request.files?.length ? {files:request.files} : {})};
 			messages[assistantId] = {id:assistantId,parentId:userId,childrenIds:[],role:'assistant',content:'',statusHistory:[{description:'Préparation de la session…',done:false}],model:request.model,modelName:request.name,hermesAgentId:request.agentId,modelIdx:0,timestamp,done:false};
 			history = {...history,messages,currentId:assistantId};
 			harnessTurnActive = true;
+			harnessTurnChatId = boundChatId;
 			const persistedHistory = {...history,messages:{...history.messages,[assistantId]:{...history.messages[assistantId],content:'',statusHistory:[{description:'Travail Codex en cours…',done:false}],done:false}}};
 			try {
 				const saved = await updateChatById(localStorage.token,boundChatId,{history:persistedHistory,messages:createMessagesList(persistedHistory,persistedHistory.currentId),...(request.agentId ? {hermesAgentId:request.agentId} : {})});
@@ -1656,6 +1670,7 @@
 			}
 			catch(error) {
 				harnessTurnActive = false;
+				harnessTurnChatId = null;
 				if ($chatId === boundChatId) history = {...history,messages:{...history.messages,[assistantId]:{...history.messages[assistantId],content:'Échec de sauvegarde : aucun appel au moteur effectué.',done:true}}};
 				throw error;
 			}
@@ -3207,26 +3222,36 @@
 	};
 
 	const submitHandler = async (userPrompt, { _raw = false } = {}) => {
-		// A turn that ended without finish() (adapter restart, stream error) must not lock the composer forever: only a real pending reply blocks.
-		if (harnessTurnActive && !hasPendingAssistantLeaf()) harnessTurnActive = false;
+		let controls = null;
+		if (nativeHarness) {
+			await nativeHarness.ready;
+			controls = nativeHarness.controls ?? null;
+		}
+		const activeChat = $chatId || draftChatId();
+		// A turn that ended without finish() (adapter restart, reaped session, stream error, chat switch) must not lock the composer forever: only a real active CLI reply for this chat blocks.
+		if (
+			harnessTurnActive &&
+			(!hasPendingAssistantLeaf() ||
+				(harnessTurnChatId && harnessTurnChatId !== activeChat) ||
+				(controls?.isRunning && !controls.isRunning(activeChat)))
+		) {
+			harnessTurnActive = false;
+			harnessTurnChatId = null;
+		}
 		if (harnessTurnActive) {
 			toast.error('Une réponse CLI est déjà en cours.');
 			return;
 		}
 
-		if (nativeHarness) {
-			await nativeHarness.ready;
-			const controls = nativeHarness.controls;
-			if (controls && controls.selected($chatId || draftChatId()) !== 'owv') {
-				if ($temporaryChatEnabled) { toast.error('Enregistre cette conversation avant de lancer un CLI.'); return; }
-				if (files.some(file=>!file.id || file.status === 'uploading' || file.status === 'error')) { toast.error('Attends la fin du téléversement des pièces jointes.'); return; }
-				if (!$chatId) {
-					await initChatHandler(history);
-					controls.promoteDraft($chatId);
-				}
-				await controls.submit($chatId, String(userPrompt), () => { clearCommandInput(); files = []; }, [...files]);
-				return;
+		if (controls && controls.selected(activeChat) !== 'owv') {
+			if ($temporaryChatEnabled) { toast.error('Enregistre cette conversation avant de lancer un CLI.'); return; }
+			if (files.some(file=>!file.id || file.status === 'uploading' || file.status === 'error')) { toast.error('Attends la fin du téléversement des pièces jointes.'); return; }
+			if (!$chatId) {
+				await initChatHandler(history);
+				controls.promoteDraft($chatId);
 			}
+			await controls.submit($chatId, String(userPrompt), () => { clearCommandInput(); files = []; }, [...files]);
+			return;
 		}
         if (hermesAgent) {
             if ($temporaryChatEnabled) { toast.error('Enregistre la conversation avant de contacter un agent.'); return; }

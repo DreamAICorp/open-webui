@@ -3,6 +3,7 @@ import { isHermesCockpitFrame } from './hermes-embed';
 
 type Controls = {
  selected(chat: string): string;
+ isRunning?(chat: string): boolean;
  selection(chat: string): {harness:string;model:string;source?:string};
  promoteDraft(chat: string): void;
  submit(chat: string, prompt: string, accepted: () => void, files?: any[]): Promise<void>;
@@ -38,7 +39,7 @@ export function mountNativeHarness(chat: () => string): NativeHarness | null {
  (window as any).owvNativeHarness = runtime;
  runtime.ready = new Promise((resolve, reject) => {
   const script = document.createElement('script');
-  script.src = '/harness/harness-ui.js?v=native-20261220-host-attachments';
+  script.src = '/harness/harness-ui.js?v=native-20261220-unlock-stuck-turn';
   (script as any).__owvNativeRuntime = runtime;
   runtime.loader = script;
   script.onload = () => { script.remove(); resolve(); };

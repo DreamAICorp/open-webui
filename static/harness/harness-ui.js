@@ -273,14 +273,16 @@ function projectWorkdir() {
         const reader = r.body.getReader();
         let gotEvent = false;
         let lostTimer = null;
-        if (reconnected && lastSeq > 0 && turn.id) {
+        if ((reconnected && lastSeq > 0 && turn.id) || (replay && !lastSeq && turn.id)) {
           lostTimer = setTimeout(async () => {
-            if (gotEvent || done) return;
+            if (done || (!replay && gotEvent)) return;
             try {
               const state = await json("/cockpit-sessions/v1/sessions/" + encodeURIComponent(sid));
-              if (state.busy === false) {
+              if (state.busy === false && !state.activeTurnId) {
                 fatal = true;
-                pending.textContent = "Erreur : le tour a été interrompu (session du moteur relancée). Renvoie ton message.";
+                if (!text && !initialText) {
+                  pending.textContent = "Erreur : le tour a été interrompu (session du moteur relancée). Renvoie ton message.";
+                }
                 await reader.cancel().catch(() => {});
               }
             } catch {}
@@ -470,7 +472,7 @@ function projectWorkdir() {
     }
     if (!saved.messageId) return;
     runningChats.add(chat);
-    let nativeTurn, pending;
+    let nativeTurn = recoveredTurn, pending, finished = false;
     try {
       const state = await json("/cockpit-sessions/v1/sessions/" + encodeURIComponent(saved.sid));
       // A persistent goal can advance to a new Codex turn while the page is
@@ -489,10 +491,24 @@ function projectWorkdir() {
       pending = {get textContent(){return text;},set textContent(value){text=String(value);nativeTurn.update(text);},setStatus(value){text=String(value);(nativeTurn.status||nativeTurn.update)(text);},activity(value){nativeTurn.activity?.(value);},scrollIntoView(){}};
       await events(f, saved.sid, pending, {id:turnId,autonomous:state.autonomousGoal || saved.autonomous}, () => {}, true, initialContent);
       await nativeTurn.finish(pending.textContent || "Aucune réponse reçue du moteur.");
+      finished = true;
       localStorage.removeItem(pendingTurnKey(chat));
     } catch (error) {
+      if (pending && (!pending.textContent || pending.textContent === "Travail Codex en cours…")) {
+        pending.textContent = "Erreur : " + error.message;
+      }
       toast("Reprise Codex : " + error.message);
     } finally {
+      if (nativeTurn && !finished) {
+        try {
+          await nativeTurn.finish(pending?.textContent || nativeTurn.content || "Réponse interrompue.");
+          localStorage.removeItem(pendingTurnKey(chat));
+        } catch (err) {
+          toast("Échec de sauvegarde OWV : " + err.message);
+        }
+      } else if (!nativeTurn) {
+        localStorage.removeItem(pendingTurnKey(chat));
+      }
       runningChats.delete(chat);
     }
   }
@@ -1029,6 +1045,7 @@ function projectWorkdir() {
   const timer = setInterval(tick, 600);
   if (STANDALONE) NATIVE_RUNTIME.controls = {
     selected: chat => harness(chat),
+    isRunning: chat => runningChats.has(chat),
     selection: chat => {const h=harness(chat);return {harness:h,model:selectedModel(chat,h),source:selectedSource(chat,h)};},
     promoteDraft(chat) {
       const prefixes=["owv:harness:","owv:connection:","owv:session:","owv:model:","owv:model-source:","owv:execution:"];

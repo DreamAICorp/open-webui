@@ -20,7 +20,8 @@ function fixture(){
  let resolve,reject,n=0;
  const initial=new Promise((a,b)=>{resolve=a;reject=b;});
  const calls=[],audioEvents=[];
- const context={eventTarget:{dispatchEvent:e=>audioEvents.push(e)},CustomEvent:class{constructor(type,options){this.type=type;this.detail=options.detail;}},dispatchCallOverlayAudio:(m,final)=>audioEvents.push({type:'audio',id:m.id,content:m.content,final}),$settings:{},$showCallOverlay:false,history:{messages:{},currentId:null},$chatId:'A',$temporaryChatEnabled:false,chat:null,uuidv4:()=>String(++n),localStorage:{token:'test'},WEBUI_API_BASE_URL:'/api/v1',hasPendingAssistantLeaf:()=>false,createMessagesList:h=>Object.values(h.messages),updateChatById:async(id,chat,body)=>{calls.push({chat,body});return initial;},fetch:async(url,options)=>{calls.push({url,options});return {ok:true};}};
+ const win={};win.parent=win;
+ const context={window:win,eventTarget:{dispatchEvent:e=>audioEvents.push(e)},CustomEvent:class{constructor(type,options){this.type=type;this.detail=options.detail;}},dispatchCallOverlayAudio:(m,final)=>audioEvents.push({type:'audio',id:m.id,content:m.content,final}),$settings:{},$showCallOverlay:false,history:{messages:{},currentId:null},$chatId:'A',$temporaryChatEnabled:false,chat:null,uuidv4:()=>String(++n),localStorage:{token:'test'},WEBUI_API_BASE_URL:'/api/v1',hasPendingAssistantLeaf:()=>false,createMessagesList:h=>Object.values(h.messages),updateChatById:async(id,chat,body)=>{calls.push({chat,body});return initial;},fetch:async(url,options)=>{calls.push({url,options});return {ok:true};}};
  vm.createContext(context);
  const part=src.slice(src.indexOf('\tlet harnessTurnActive ='),src.indexOf('\tonMount(() => {',src.indexOf('\tlet harnessTurnActive =')));
  vm.runInContext(ts.transpileModule(part+';this.bridge=harnessChatBridge;',{}).outputText,context);
@@ -99,4 +100,33 @@ test('CLI response emits native voice lifecycle and streams audio only in its or
  await turn.finish('Final sentence.');assert.equal(f.audioEvents.at(-2).final,true);assert.equal(f.audioEvents.at(-1).type,'chat:finish');
  const g=fixture(),pending=g.context.bridge.begin(request);g.resolve({id:'A'});const other=await pending;g.context.$chatId='B';g.audioEvents.length=0;
  other.update('Foreign content');await other.finish('Foreign final');assert.equal(g.audioEvents.length,0);
+});
+
+test('begin closes an orphaned unclosed assistant leaf when no CLI or native task is active',async()=>{
+ const f=fixture();
+ f.context.history={messages:{'old-u':{id:'old-u',parentId:null,childrenIds:['old-a'],role:'user',content:'hi'},'old-a':{id:'old-a',parentId:'old-u',childrenIds:[],role:'assistant',content:'partial',done:false,statusHistory:[{description:'Travail Codex en cours…',done:false}]}},currentId:'old-a'};
+ f.context.hasPendingAssistantLeaf=()=>Object.values(f.context.history.messages).some(m=>m?.role==='assistant'&&!m.done&&!(m.childrenIds?.length));
+ const p=f.context.bridge.begin(request);f.resolve({id:'A'});const turn=await p;
+ assert.equal(f.context.history.messages['old-a'].done,true);
+ assert.equal(f.context.history.messages['old-a'].statusHistory.length,0);
+ assert.equal(f.context.history.messages[turn.messageId].done,false);
+ await turn.finish('new reply');
+ assert.equal(f.context.history.messages[turn.messageId].done,true);
+});
+
+test('stale cross-chat harnessTurnActive does not block begin on another chat',async()=>{
+ const f=fixture(),p1=f.context.bridge.begin(request);f.resolve({id:'A'});await p1;
+ f.context.$chatId='B';f.context.history={messages:{},currentId:null};
+ const p2=f.context.bridge.begin({...request,chatId:'B'});const turn2=await p2;
+ assert.equal(f.context.history.messages[turn2.messageId].done,false);
+ await turn2.finish('reply B');
+});
+
+test('submitHandler clears stale harnessTurnActive when controls.isRunning is false and still blocks when true',async()=>{
+ const harnessUi=fs.readFileSync(require('node:path').join(__dirname,'../static/harness/harness-ui.js'),'utf8');
+ assert.match(harnessUi,/isRunning:\s*chat\s*=>\s*runningChats\.has\(chat\)/);
+ assert.match(harnessUi,/if\s*\(nativeTurn\s*&&\s*!finished\)\s*\{/);
+ assert.match(harnessUi,/\(replay\s*&&\s*!lastSeq\s*&&\s*turn\.id\)/);
+ assert.match(harnessUi,/state\.busy\s*===\s*false\s*&&\s*!state\.activeTurnId/);
+ assert.match(src,/controls\?\.isRunning\s*&&\s*!controls\.isRunning\(activeChat\)/);
 });
