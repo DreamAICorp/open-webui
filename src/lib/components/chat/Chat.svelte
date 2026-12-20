@@ -1621,8 +1621,8 @@
 	};
 	const harnessChatBridge = {
 		version: 1,
-		isMessageDone(chatId: string, messageId: string) {
-			return chatId === $chatId && history.messages[messageId]?.done === true;
+		isMessageDone(targetChatId: string, messageId: string) {
+			return targetChatId === $chatId && history.messages[messageId]?.done === true;
 		},
 		async resume(request: {chatId: string; messageId: string}) {
 			if (harnessTurnActive && harnessTurnChatId && harnessTurnChatId !== request.chatId) { harnessTurnActive = false; harnessTurnChatId = null; }
