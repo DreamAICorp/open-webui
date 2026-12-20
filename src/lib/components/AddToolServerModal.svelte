@@ -37,6 +37,7 @@
 
 	export let direct = false;
 	export let connection: any = null;
+	export let preset: any = null;
 
 	let inputElement = null;
 
@@ -447,33 +448,56 @@
 	};
 
 	const init = () => {
-		forwardCookies = connection?.forward_cookies ?? false;
-		if (connection) {
-			type = connection?.type ?? 'openapi';
-			url = connection.url;
+		const source = connection ?? preset;
+		forwardCookies = source?.forward_cookies ?? false;
 
-			spec_type = connection?.spec_type ?? 'url';
-			spec = connection?.spec ?? '';
-			path = connection?.path ?? 'openapi.json';
+		if (source) {
+			type = source?.type ?? 'openapi';
+			url = source.url ?? '';
 
-			auth_type = connection?.auth_type ?? 'bearer';
-			headers = connection?.headers ? JSON.stringify(connection.headers, null, 2) : '';
+			spec_type = source?.spec_type ?? 'url';
+			spec = source?.spec ?? '';
+			path = source?.path ?? (type === 'mcp' ? '' : 'openapi.json');
 
-			key = connection?.key ?? '';
+			auth_type = source?.auth_type ?? 'bearer';
+			headers = source?.headers ? JSON.stringify(source.headers, null, 2) : '';
 
-			id = connection.info?.id ?? '';
-			name = connection.info?.name ?? '';
-			description = connection.info?.description ?? '';
-			oauthClientInfo = connection.info?.oauth_client_info ?? null;
-			oauthClientId = connection.info?.oauth_client_id ?? '';
-			oauthClientSecret = connection.info?.oauth_client_secret ?? '';
-			oauthServerUrl = connection.info?.oauth_server_url ?? '';
-			oauthScope = connection.info?.oauth_scope ?? '';
-			oauthResourceParameter = connection.info?.oauth_resource_parameter ?? 'auto';
+			key = source?.key ?? '';
 
-			enable = connection.config?.enable ?? true;
-			functionNameFilterList = connection.config?.function_name_filter_list ?? '';
-			accessGrants = connection.config?.access_grants ?? [];
+			id = source.info?.id ?? '';
+			name = source.info?.name ?? '';
+			description = source.info?.description ?? '';
+			oauthClientInfo = source.info?.oauth_client_info ?? null;
+			oauthClientId = source.info?.oauth_client_id ?? '';
+			oauthClientSecret = source.info?.oauth_client_secret ?? '';
+			oauthServerUrl = source.info?.oauth_server_url ?? '';
+			oauthScope = source.info?.oauth_scope ?? '';
+			oauthResourceParameter = source.info?.oauth_resource_parameter ?? 'auto';
+
+			enable = source.config?.enable ?? true;
+			functionNameFilterList = source.config?.function_name_filter_list ?? '';
+			accessGrants = source.config?.access_grants ?? [];
+		} else {
+			type = 'openapi';
+			url = '';
+			spec_type = 'url';
+			spec = '';
+			path = 'openapi.json';
+			auth_type = 'bearer';
+			headers = '';
+			key = '';
+			id = '';
+			name = '';
+			description = '';
+			oauthClientInfo = null;
+			oauthClientId = '';
+			oauthClientSecret = '';
+			oauthServerUrl = '';
+			oauthScope = '';
+			oauthResourceParameter = 'auto';
+			enable = true;
+			functionNameFilterList = '';
+			accessGrants = [];
 		}
 	};
 

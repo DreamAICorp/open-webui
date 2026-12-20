@@ -34,8 +34,11 @@
 		getToolServerConnections,
 		setToolServerConnections,
 		getTerminalServerConnections,
-		setTerminalServerConnections
+		setTerminalServerConnections,
+		initiateOAuthRedirect
 	} from '$lib/apis/configs';
+	import McpCatalog from './McpCatalog.svelte';
+	import { buildCatalogConnection, type McpCatalogEntry } from '$lib/mcp/catalog';
 
 	export let saveSettings: Function;
 
@@ -52,6 +55,8 @@
 	let servers: ToolServerConnection[] | null = null;
 	let connectionsConfig: any = null;
 	let showConnectionModal = false;
+	let connectionPreset: any = null;
+	let authorizeAfterSave = false;
 
 	// Terminal server admin connections
 	let terminalConnections: TerminalConnection[] = [];
@@ -69,22 +74,56 @@
 		}
 	};
 
+	const persistServers = async (next: ToolServerConnection[]) => {
+		const res = await setToolServerConnections(localStorage.token, {
+			TOOL_SERVER_CONNECTIONS: next
+		}).catch(() => null);
+
+		if (!res) {
+			throw new Error($i18n.t('Failed to save connections'));
+		}
+
+		servers = res.TOOL_SERVER_CONNECTIONS ?? next;
+	};
+
 	const addConnectionHandler = async (server: ToolServerConnection) => {
 		servers = [...(servers ?? []), server];
-		await updateHandler();
+		const saved = await updateHandler();
+		const shouldAuthorize = authorizeAfterSave;
+		authorizeAfterSave = false;
+
+		if (
+			saved &&
+			shouldAuthorize &&
+			server?.type === 'mcp' &&
+			['oauth_2.1', 'oauth_2.1_static'].includes(server?.auth_type)
+		) {
+			const serverId = server?.info?.id;
+			if (serverId) {
+				initiateOAuthRedirect({
+					id: `server:mcp:${serverId}`,
+					serverId,
+					authType: 'mcp'
+				});
+			}
+		}
 	};
 
 	const updateHandler = async () => {
-		const res = await setToolServerConnections(localStorage.token, {
-			TOOL_SERVER_CONNECTIONS: servers
-		}).catch((err) => {
-			toast.error($i18n.t('Failed to save connections'));
-			return null;
-		});
-
-		if (res) {
+		try {
+			await persistServers(servers ?? []);
 			toast.success($i18n.t('Connections saved successfully'));
+			return true;
+		} catch {
+			toast.error($i18n.t('Failed to save connections'));
+			return false;
 		}
+	};
+
+	const openCatalogConfigure = (entry: McpCatalogEntry) => {
+		authorizeAfterSave = entry.auth.startsWith('oauth');
+		connectionPreset = buildCatalogConnection(entry);
+		showConnectionModal = true;
 	};
 
 	const saveTerminalServers = async () => {
@@ -152,7 +191,11 @@
 	});
 </script>
 
-<AddToolServerModal bind:show={showConnectionModal} onSubmit={addConnectionHandler} />
+<AddToolServerModal
+	bind:show={showConnectionModal}
+	preset={connectionPreset}
+	onSubmit={addConnectionHandler}
+/>
 
 <AddTerminalServerModal
 	bind:show={showAddTerminalModal}
@@ -186,10 +229,15 @@
 
 	<div class="flex-1 min-h-0 overflow-y-auto scrollbar-hover pr-1.5">
 		{#if servers !== null && connectionsConfig !== null}
-			<AdminSettingSection
-				title={$i18n.t('settings.admin.integrations.sections.tools.title')}
-				first
-			>
+			<AdminSettingSection title={$i18n.t('settings.admin.integrations.mcp.label')} first>
+				<McpCatalog
+					servers={servers ?? []}
+					onSave={persistServers}
+					onConfigure={openCatalogConfigure}
+				/>
+			</AdminSettingSection>
+
+			<AdminSettingSection title={$i18n.t('settings.admin.integrations.sections.tools.title')}>
 				<div>
 					<div class="mb-2 flex items-center justify-between">
 						<div class="text-xs text-gray-600 dark:text-gray-400">
@@ -200,6 +248,8 @@
 							<button
 								class="flex size-6 items-center justify-center rounded-lg text-gray-400 transition-colors hover:bg-black/5 hover:text-gray-900 dark:text-gray-600 dark:hover:bg-white/5 dark:hover:text-white"
 								on:click={() => {
+									connectionPreset = null;
+									authorizeAfterSave = false;
 									showConnectionModal = true;
 								}}
 								type="button"

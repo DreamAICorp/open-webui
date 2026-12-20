@@ -184,6 +184,15 @@ OAUTH_RUNTIME_CONFIG = {
 }
 
 
+def get_public_base_url(request, webui_url=None) -> str:
+    host = (request.headers.get('host') or '').split(':')[0].strip().lower()
+    forwarded_host = (request.headers.get('x-forwarded-host') or '').split(',')[0].strip()
+    if forwarded_host and host in ('localhost', '127.0.0.1', '::1'):
+        forwarded_proto = (request.headers.get('x-forwarded-proto') or 'https').split(',')[0].strip()
+        return f'{forwarded_proto}://{forwarded_host}'.rstrip('/')
+    return str(webui_url or request.base_url).rstrip('/')
+
+
 def _default_value(value):
     return getattr(value, 'value', value)
 
@@ -512,7 +521,7 @@ async def get_oauth_client_info_with_dynamic_client_registration(
         oauth_server_metadata_url = None
 
         webui_url = await Config.get('webui.url')
-        redirect_base_url = (str(webui_url or request.base_url)).rstrip('/')
+        redirect_base_url = get_public_base_url(request, webui_url)
 
         oauth_client_metadata = OAuthClientMetadata(
             # LICENSE covers this Open WebUI OAuth client identifier.
@@ -662,7 +671,7 @@ async def get_oauth_client_info_with_static_credentials(
         oauth_server_metadata_url = None
 
         webui_url = await Config.get('webui.url')
-        redirect_base_url = (str(webui_url or request.base_url)).rstrip('/')
+        redirect_base_url = get_public_base_url(request, webui_url)
         redirect_uri = f'{redirect_base_url}/oauth/clients/{client_id}/callback'
 
         # Discover server metadata (authorization endpoint, token endpoint, scopes, etc.)
@@ -1316,7 +1325,7 @@ class OAuthClientManager:
                 await client.framework.clear_state_data(request.session, state)
 
         webui_url = await Config.get('webui.url')
-        redirect_url = (str(webui_url or request.base_url)).rstrip('/')
+        redirect_url = get_public_base_url(request, webui_url)
 
         if error_message:
             log.debug(error_message)
