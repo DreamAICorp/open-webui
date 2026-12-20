@@ -442,11 +442,63 @@
       runningChats.delete(chat);
     }
   }
+  const CLI_IMAGE_TYPES = /^image\/(?:png|jpeg|gif|webp)$/i;
+  const CLI_TEXT_TYPES = /^(?:text\/|application\/(?:json|xml|javascript|x-javascript|xhtml\+xml|yaml|toml|csv))/i;
+  const CLI_TEXT_EXT = /\.(?:html?|xhtml|txt|md|markdown|csv|json|xml|ya?ml|toml|css|scss|less|js|mjs|cjs|jsx|ts|tsx|py|rb|go|rs|java|kt|swift|c|h|cpp|hpp|cs|php|sh|bash|zsh|sql|log|svg|svelte|vue)$/i;
+  const attachmentMime = file => String(file?.content_type || file?.file?.meta?.content_type || file?.file?.content_type || "").split(";")[0].trim().toLowerCase();
+  const attachmentName = file => String(file?.name || file?.file?.meta?.name || file?.file?.filename || "fichier");
+  const isCliImageAttachment = file => CLI_IMAGE_TYPES.test(attachmentMime(file)) || (!attachmentMime(file) && /\.(?:png|jpe?g|gif|webp)$/i.test(attachmentName(file)));
+  const isCliTextAttachment = file => CLI_TEXT_TYPES.test(attachmentMime(file)) || attachmentMime(file) === "image/svg+xml" || CLI_TEXT_EXT.test(attachmentName(file));
+  async function readCliTextAttachment(file) {
+    const id = file?.id;
+    if (!id) throw Error("Pièce jointe sans identifiant : " + attachmentName(file));
+    const r = await fetch("/api/v1/files/" + encodeURIComponent(id) + "/content", {
+      headers: { authorization: "Bearer " + (localStorage.token || "") },
+    });
+    if (!r.ok) throw Error("Lecture impossible de la pièce jointe « " + attachmentName(file) + " ».");
+    return await r.text();
+  }
+  function cliHostAttachmentPath(file) {
+    const p = String(file?.file?.path || file?.path || "");
+    const m = p.match(/^\/data\/uploads\/(.+)$/);
+    if (!m) return "";
+    const host = String(location.hostname || "");
+    const root = host === "open-webui.dev.4u-corp.com"
+      ? "/home/4u-dev/.4u/open-webui-lanes/release-data/uploads"
+      : "/var/cache/4u-agents/work/open-webui/data/uploads";
+    return root + "/" + m[1];
+  }
+  async function formatCliAttachments(files) {
+    const blocks = [];
+    for (const file of files) {
+      const name = attachmentName(file);
+      let hostPath = cliHostAttachmentPath(file);
+      if (!hostPath && file?.id) {
+        const r = await fetch("/api/v1/files/" + encodeURIComponent(file.id), {
+          headers: { authorization: "Bearer " + (localStorage.token || "") },
+        });
+        if (r.ok) hostPath = cliHostAttachmentPath(await r.json());
+      }
+      if (hostPath) {
+        blocks.push("### Pièce jointe : " + name + "\nFichier disponible sur le disque de l’hôte : " + hostPath + "\nLis directement ce fichier avec tes outils (ou copie-le dans le workspace) avant de répondre.");
+      } else if (isCliTextAttachment(file)) {
+        const content = await readCliTextAttachment(file);
+        const longest = (content.match(/`+/g) || []).reduce((max, run) => Math.max(max, run.length), 2);
+        const fence = "`".repeat(longest + 1);
+        blocks.push("### Pièce jointe : " + name + "\n\n" + fence + "\n" + content + "\n" + fence);
+      } else {
+        throw Error("Pièce jointe inaccessible pour les CLI : " + name);
+      }
+    }
+    return blocks.length ? "\n\n" + blocks.join("\n\n") : "";
+  }
   async function run(f, input) {
     const chat = idOf(f),
       h = harness(chat),
       selection = {model:selectedModel(chat,h),source:selectedSource(chat,h),sessionId:selectedConnection(chat,h),agentId:f.contentDocument?.querySelector('select[aria-label="Agent / sous-agent"]')?.value || selectedAgent() || undefined};
     const attachments = input.files || [];
+    const imageAttachments = attachments.filter(isCliImageAttachment);
+    const fileAttachments = attachments.filter(file => !isCliImageAttachment(file));
     let prompt = (input.innerText || input.textContent || "").trim();
     if (!chat || (!prompt && !attachments.length)) return;
     if (runningChats.has(chat)) { toast("Une réponse est déjà en cours dans cette conversation."); return; }
@@ -463,7 +515,8 @@
     controls.forEach(control=>control.disabled=true);
     try {
       const sid = await ensure(chat, h, selection);
-      const staged = attachments.length ? await json('/cockpit-sessions/v1/sessions/'+encodeURIComponent(sid)+'/attachments',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({files:attachments.map(file=>({id:file.id,name:file.name}))})}) : {items:[]};
+      const inlineAttachments = await formatCliAttachments(fileAttachments);
+      const staged = imageAttachments.length ? await json('/cockpit-sessions/v1/sessions/'+encodeURIComponent(sid)+'/attachments',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({files:imageAttachments.map(file=>({id:file.id,name:file.name}))})}) : {items:[]};
       if (bridge?.version === 1) {
         nativeTurn = await bridge.begin({chatId:chat,prompt,model:selection.model||'auto',name,agentId:selection.agentId,files:attachments});
     input.innerText = "";
@@ -503,7 +556,7 @@
         {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ text: prompt || "Please inspect the attached files.", model: selection.model || undefined, autonomous,attachments:staged.items.map(file=>file.attachmentId) }),
+          body: JSON.stringify({ text: (prompt || "Please inspect the attached files.") + inlineAttachments, model: selection.model || undefined, autonomous,attachments:staged.items.map(file=>file.attachmentId) }),
         },
       );
       turn.id = started.turnId;

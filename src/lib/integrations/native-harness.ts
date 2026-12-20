@@ -35,7 +35,7 @@ export function mountNativeHarness(chat: () => string): NativeHarness | null {
  (window as any).owvNativeHarness = runtime;
  runtime.ready = new Promise((resolve, reject) => {
   const script = document.createElement('script');
-  script.src = '/harness/harness-ui.js?v=native-20261002-workspace-lifecycle';
+  script.src = '/harness/harness-ui.js?v=native-20261220-host-attachments';
   (script as any).__owvNativeRuntime = runtime;
   runtime.loader = script;
   script.onload = () => { script.remove(); resolve(); };
