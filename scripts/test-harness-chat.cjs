@@ -130,3 +130,25 @@ test('submitHandler clears stale harnessTurnActive when controls.isRunning is fa
  assert.match(harnessUi,/state\.busy\s*===\s*false\s*&&\s*!state\.activeTurnId/);
  assert.match(src,/controls\?\.isRunning\s*&&\s*!controls\.isRunning\(activeChat\)/);
 });
+
+test("resume switches history.currentId to the resumed message and isMessageDone reports persisted done state",async()=>{
+ const f=fixture();
+ f.context.history={messages:{"u1":{id:"u1",parentId:null,childrenIds:["a1","a2"],role:"user",content:"q"},"a1":{id:"a1",parentId:"u1",childrenIds:[],role:"assistant",content:"cli partial",done:false},"a2":{id:"a2",parentId:"u1",childrenIds:[],role:"assistant",content:"other branch",done:true}},currentId:"a2"};
+ assert.equal(f.context.bridge.isMessageDone("A","a2"),true);
+ assert.equal(f.context.bridge.isMessageDone("A","a1"),false);
+ const resumed=await f.context.bridge.resume({chatId:"A",messageId:"a1"});
+ assert.equal(f.context.history.currentId,"a1");
+ await resumed.finish("cli done");
+ assert.equal(f.context.bridge.isMessageDone("A","a1"),true);
+});
+
+test("CLI stop button has type=button, is shown during harnessTurnActive, and interrupt aborts active runs",()=>{
+ const harnessUi=fs.readFileSync(require("node:path").join(__dirname,"../static/harness/harness-ui.js"),"utf8");
+ const msgInput=fs.readFileSync(require("node:path").join(__dirname,"../src/lib/components/chat/MessageInput.svelte"),"utf8");
+ assert.match(msgInput,/type="button"\s+aria-label=\{\$i18n\.t\('Stop'\)\}/);
+ assert.match(src,/generating=\{generating \|\| \(harnessTurnActive/);
+ assert.match(src,/nativeHarness\.controls\.isRunning\?\.\(activeChat\)/);
+ assert.match(harnessUi,/activeRuns\.set\(chat, runState\)/);
+ assert.match(harnessUi,/active\.controller\.abort\(\)/);
+ assert.match(harnessUi,/bridge\.isMessageDone\?\.\(chat, saved\.messageId\)/);
+});

@@ -202,7 +202,7 @@ function projectWorkdir() {
     const input=d.getElementById("message-input-container");
     if(input?.parentElement)input.parentElement.insertBefore(panel,input);else d.body.append(panel);
   }
-  async function events(f, sid, pending, turn, onReady = () => {}, replay = false, initialText = "") {
+  async function events(f, sid, pending, turn, onReady = () => {}, replay = false, initialText = "", signal = null) {
     const eventChat=f?idOf(f):null;
     const dec = new TextDecoder();
     let buf = "", text = "", draft = "", activeMessageId = null, lastActivity = Date.now(), done = false, providerStatus = "";
@@ -254,15 +254,27 @@ function projectWorkdir() {
     let lastSeq = 0, reconnects = 0, emptyStreams = 0, fatal = false;
     try {
       for (;;) {
+        if (signal?.aborted) {
+          finishActivities("interrupted");
+          if (draft) commitMessage(draft);
+          commitMessage("Tour interrompu.");
+          return;
+        }
         let r;
         try {
           const after = lastSeq ? "&after=" + lastSeq : "";
           r = await fetch(
             "/cockpit-sessions/v1/sessions/" + encodeURIComponent(sid) + "/events?tail=" + (replay && !lastSeq ? "0" : "1") + after,
-            { credentials: "include", headers: AUTH() },
+            { credentials: "include", headers: AUTH(), ...(signal ? { signal } : {}) },
           );
           if (!r.ok) throw Error("Flux de session indisponible");
         } catch (error) {
+          if (signal?.aborted) {
+            finishActivities("interrupted");
+            if (draft) commitMessage(draft);
+            commitMessage("Tour interrompu.");
+            return;
+          }
           if (++reconnects > 15) throw Error("Connexion au service des sessions perdue.");
           status("Reconnexion au flux…");
           await new Promise(resolve => setTimeout(resolve, Math.min(3000, 300 * reconnects)));
@@ -271,6 +283,17 @@ function projectWorkdir() {
         const reconnected = reconnects > 0;
         onReady(); reconnects = 0;
         const reader = r.body.getReader();
+        const onAbort = () => {
+          fatal = true;
+          finishActivities("interrupted");
+          if (draft) commitMessage(draft);
+          commitMessage("Tour interrompu.");
+          void reader.cancel().catch(() => {});
+        };
+        if (signal) {
+          if (signal.aborted) { onAbort(); return; }
+          signal.addEventListener("abort", onAbort, { once: true });
+        }
         let gotEvent = false;
         let lostTimer = null;
         if ((reconnected && lastSeq > 0 && turn.id) || (replay && !lastSeq && turn.id)) {
@@ -437,9 +460,10 @@ function projectWorkdir() {
           // network drop while reading the stream: reconnect below with the last event id
         } finally {
           if (lostTimer) clearTimeout(lostTimer);
+          if (signal) signal.removeEventListener("abort", onAbort);
           await reader.cancel().catch(() => {});
         }
-        if (done || fatal) return;
+        if (done || fatal || signal?.aborted) return;
         if (gotEvent) emptyStreams = 0; else if (++emptyStreams > 10) throw Error("Flux de session interrompu.");
         status("Reconnexion au flux…");
         await new Promise(resolve => setTimeout(resolve, 500));
@@ -451,6 +475,7 @@ function projectWorkdir() {
   }
   window.owvHarnessSession = { ensure, harness };
   const runningChats = new Set();
+  const activeRuns = new Map();
   const pendingTurnKey = chat => "owv:pending-turn:" + chat;
   async function resumePending(f, chat) {
     if (runningChats.has(chat)) return;
@@ -472,9 +497,18 @@ function projectWorkdir() {
     }
     if (!saved.messageId) return;
     runningChats.add(chat);
+    const controller = new AbortController();
+    const runState = { sid: saved.sid, turnId: saved.turnId || null, controller };
+    activeRuns.set(chat, runState);
     let nativeTurn = recoveredTurn, pending, finished = false;
     try {
       const state = await json("/cockpit-sessions/v1/sessions/" + encodeURIComponent(saved.sid));
+      // If the backend session is already idle AND the message is already marked done in chat history,
+      // discard the stale pending-turn marker instead of re-attaching and locking a hidden branch.
+      if (!recoveredTurn && !state.busy && !state.activeTurnId && bridge.isMessageDone?.(chat, saved.messageId)) {
+        localStorage.removeItem(pendingTurnKey(chat));
+        return;
+      }
       // A persistent goal can advance to a new Codex turn while the page is
       // closed. Always follow the server's active turn instead of filtering its
       // events with a stale turn id saved by the previous page instance.
@@ -482,6 +516,7 @@ function projectWorkdir() {
         ? state.activeTurnId || state.lastTurnId
         : saved.turnId || state.activeTurnId || state.lastTurnId;
       if (!turnId) throw Error("Le tour Codex à reprendre est introuvable.");
+      runState.turnId = turnId;
       nativeTurn = recoveredTurn || await bridge.resume({chatId:chat,messageId:saved.messageId});
       saved.turnId = turnId;
       localStorage.setItem(pendingTurnKey(chat),JSON.stringify(saved));
@@ -489,7 +524,7 @@ function projectWorkdir() {
       const initialContent = previousContent === "Erreur : la session du moteur a été interrompue." ? "" : previousContent;
       let text = initialContent || "Travail Codex en cours…";
       pending = {get textContent(){return text;},set textContent(value){text=String(value);nativeTurn.update(text);},setStatus(value){text=String(value);(nativeTurn.status||nativeTurn.update)(text);},activity(value){nativeTurn.activity?.(value);},scrollIntoView(){}};
-      await events(f, saved.sid, pending, {id:turnId,autonomous:state.autonomousGoal || saved.autonomous}, () => {}, true, initialContent);
+      await events(f, saved.sid, pending, {id:turnId,autonomous:state.autonomousGoal || saved.autonomous}, () => {}, true, initialContent, controller.signal);
       await nativeTurn.finish(pending.textContent || "Aucune réponse reçue du moteur.");
       finished = true;
       localStorage.removeItem(pendingTurnKey(chat));
@@ -497,7 +532,7 @@ function projectWorkdir() {
       if (pending && (!pending.textContent || pending.textContent === "Travail Codex en cours…")) {
         pending.textContent = "Erreur : " + error.message;
       }
-      toast("Reprise Codex : " + error.message);
+      if (!controller.signal.aborted) toast("Reprise Codex : " + error.message);
     } finally {
       if (nativeTurn && !finished) {
         try {
@@ -509,6 +544,7 @@ function projectWorkdir() {
       } else if (!nativeTurn) {
         localStorage.removeItem(pendingTurnKey(chat));
       }
+      if (activeRuns.get(chat) === runState) activeRuns.delete(chat);
       runningChats.delete(chat);
     }
   }
@@ -578,6 +614,9 @@ function projectWorkdir() {
       return;
     }
     runningChats.add(chat);
+    const controller = new AbortController();
+    const runState = { sid: null, turnId: null, controller };
+    activeRuns.set(chat, runState);
     const name = (H.find((x) => x[0] === h) || H[0])[1];
     let pending, nativeTurn;
     const controls = ['owv-harness-picker','owv-connection-picker','owv-execution-picker','model-selector-model-button'].map(id=>f.contentDocument?.getElementById(id)).filter(Boolean);
@@ -585,6 +624,7 @@ function projectWorkdir() {
     controls.forEach(control=>control.disabled=true);
     try {
       const sid = await ensure(chat, h, selection);
+      runState.sid = sid;
       const inlineAttachments = await formatCliAttachments(fileAttachments);
       const staged = imageAttachments.length ? await json('/cockpit-sessions/v1/sessions/'+encodeURIComponent(sid)+'/attachments',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({files:imageAttachments.map(file=>({id:file.id,name:file.name}))})}) : {items:[]};
       if (bridge?.version === 1) {
@@ -618,9 +658,10 @@ function projectWorkdir() {
       let ready, failed;
       const turn = { id: null, autonomous };
       const subscribed = new Promise((resolve, reject) => { ready = resolve; failed = reject; });
-      const stream = events(f, sid, pending, turn, ready);
+      const stream = events(f, sid, pending, turn, ready, false, "", controller.signal);
       stream.catch(failed);
       await subscribed;
+      if (controller.signal.aborted) { await stream; return; }
       const started = await json(
         "/cockpit-sessions/v1/sessions/" + encodeURIComponent(sid) + "/turn",
         {
@@ -630,6 +671,7 @@ function projectWorkdir() {
         },
       );
       turn.id = started.turnId;
+      runState.turnId = started.turnId;
       if (nativeTurn?.messageId) localStorage.setItem(pendingTurnKey(chat), JSON.stringify({sid,turnId:turn.id,messageId:nativeTurn.messageId,autonomous}));
       toast(name + " travaille dans sa session persistante.");
       await stream;
@@ -643,6 +685,7 @@ function projectWorkdir() {
       if(nativeTurn)try {await nativeTurn.finish(pending?.textContent||'Réponse interrompue.');localStorage.removeItem(pendingTurnKey(chat));}
       catch(error){toast('Échec de sauvegarde OWV : '+error.message);}
       controls.forEach((control,i)=>control.disabled=disabled[i]);
+      if (activeRuns.get(chat) === runState) activeRuns.delete(chat);
       runningChats.delete(chat);
     }
   }
@@ -1058,9 +1101,20 @@ function projectWorkdir() {
     },
     submit: (chat,prompt,accepted,files=[]) => run(NATIVE_RUNTIME.frame,{innerText:prompt,files,dispatchEvent(){accepted?.();}}),
     async interrupt(chat) {
-      const pending = JSON.parse(localStorage.getItem(pendingTurnKey(chat)) || "null");
-      if (!pending?.sid || !pending?.turnId) throw Error("Aucun tour CLI actif à interrompre.");
-      return json("/cockpit-sessions/v1/sessions/"+encodeURIComponent(pending.sid)+"/interrupt",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({turnId:pending.turnId})});
+      const active = activeRuns.get(chat);
+      let pending = null;
+      try { pending = JSON.parse(localStorage.getItem(pendingTurnKey(chat)) || "null"); } catch {}
+      const sid = active?.sid || pending?.sid || localStorage.getItem(key(chat, harness(chat)));
+      const turnId = active?.turnId || pending?.turnId || null;
+      localStorage.removeItem(pendingTurnKey(chat));
+      let serverResult = null;
+      if (sid) {
+        serverResult = await json("/cockpit-sessions/v1/sessions/"+encodeURIComponent(sid)+"/interrupt",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({turnId})}).catch(() => null);
+      }
+      if (active && !active.controller.signal.aborted) {
+        active.controller.abort();
+      }
+      return serverResult || { ok: true };
     },
     dispose(){clearInterval(timer);observer.disconnect();disposeMount(document);}
   };

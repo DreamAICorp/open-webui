@@ -1621,11 +1621,17 @@
 	};
 	const harnessChatBridge = {
 		version: 1,
+		isMessageDone(chatId: string, messageId: string) {
+			return chatId === $chatId && history.messages[messageId]?.done === true;
+		},
 		async resume(request: {chatId: string; messageId: string}) {
 			if (harnessTurnActive && harnessTurnChatId && harnessTurnChatId !== request.chatId) { harnessTurnActive = false; harnessTurnChatId = null; }
 			if (request.chatId !== $chatId || $temporaryChatEnabled || harnessTurnActive) throw new Error('Conversation indisponible ou réponse déjà suivie.');
 			const message = history.messages[request.messageId];
 			if (!message || message.role !== 'assistant') throw new Error('Réponse Codex à reprendre introuvable.');
+			if (history.currentId !== request.messageId) {
+				history = { ...history, currentId: request.messageId };
+			}
 			harnessTurnActive = true;
 			harnessTurnChatId = request.chatId;
 			return {...harnessTurn($chatId,request.messageId),content:message.content || ''};
@@ -3943,8 +3949,16 @@
 	};
 
 	const stopResponse = async (processQueue = true) => {
-		if (nativeHarness?.controls && harnessTurnActive) {
-			await nativeHarness.controls.interrupt($chatId).catch(error => toast.error(error.message));
+		const activeChat = $chatId || draftChatId();
+		if (nativeHarness?.controls && (harnessTurnActive || nativeHarness.controls.isRunning?.(activeChat))) {
+			try {
+				await nativeHarness.controls.interrupt(activeChat);
+			} catch (error) {
+				toast.error(error?.message || String(error));
+			} finally {
+				harnessTurnActive = false;
+				harnessTurnChatId = null;
+			}
 			return;
 		}
 
@@ -4663,7 +4677,7 @@
 										forkHandler={handleForkChat}
 										{toolApprovalMode}
 										onToolApprovalModeChange={handleToolApprovalModeChange}
-										{generating}
+										generating={generating || (harnessTurnActive && (!harnessTurnChatId || harnessTurnChatId === ($chatId || draftChatId())))}
 										{stopResponse}
 										{createMessagePair}
 										{onUpload}
@@ -4756,7 +4770,7 @@
 										forkHandler={handleForkChat}
 										{toolApprovalMode}
 										onToolApprovalModeChange={handleToolApprovalModeChange}
-										{generating}
+										generating={generating || (harnessTurnActive && (!harnessTurnChatId || harnessTurnChatId === ($chatId || draftChatId())))}
 										{stopResponse}
 										{createMessagePair}
 										{onUpload}
