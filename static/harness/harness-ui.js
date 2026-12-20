@@ -303,7 +303,10 @@ function projectWorkdir() {
               const state = await json("/cockpit-sessions/v1/sessions/" + encodeURIComponent(sid));
               if (state.busy === false && !state.activeTurnId) {
                 fatal = true;
-                if (!text && !initialText) {
+                const savedText = state.lastTurn && (!turn.id || !state.lastTurn.turnId || state.lastTurn.turnId === turn.id) ? (state.lastTurn.text || "") : "";
+                if (!text && savedText) {
+                  pending.textContent = savedText;
+                } else if (!text && !initialText) {
                   pending.textContent = "Erreur : le tour a été interrompu (session du moteur relancée). Renvoie ton message.";
                 }
                 await reader.cancel().catch(() => {});
@@ -503,11 +506,21 @@ function projectWorkdir() {
     let nativeTurn = recoveredTurn, pending, finished = false;
     try {
       const state = await json("/cockpit-sessions/v1/sessions/" + encodeURIComponent(saved.sid));
-      // If the backend session is already idle AND the message is already marked done in chat history,
-      // discard the stale pending-turn marker instead of re-attaching and locking a hidden branch.
-      if (!recoveredTurn && !state.busy && !state.activeTurnId && bridge.isMessageDone?.(chat, saved.messageId)) {
-        localStorage.removeItem(pendingTurnKey(chat));
-        return;
+      // If the backend session is already idle, check durable lastTurn text first so a completed reply is never lost.
+      if (!recoveredTurn && !state.busy && !state.activeTurnId) {
+        const recoveredText = state.lastTurn && (!saved.turnId || !state.lastTurn.turnId || state.lastTurn.turnId === saved.turnId) ? String(state.lastTurn.text || "").trim() : "";
+        const existingContent = String(bridge.getMessageContent?.(chat, saved.messageId) || "").trim();
+        if (recoveredText && (!bridge.isMessageDone?.(chat, saved.messageId) || !existingContent)) {
+          nativeTurn = await bridge.resume({chatId:chat,messageId:saved.messageId});
+          await nativeTurn.finish(recoveredText);
+          finished = true;
+          localStorage.removeItem(pendingTurnKey(chat));
+          return;
+        }
+        if (bridge.isMessageDone?.(chat, saved.messageId)) {
+          localStorage.removeItem(pendingTurnKey(chat));
+          return;
+        }
       }
       // A persistent goal can advance to a new Codex turn while the page is
       // closed. Always follow the server's active turn instead of filtering its
@@ -667,7 +680,7 @@ function projectWorkdir() {
         {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ text: (prompt || "Please inspect the attached files.") + inlineAttachments, model: selection.model || undefined, effort: selectedEffort(chat,h) || undefined, autonomous,attachments:staged.items.map(file=>file.attachmentId) }),
+          body: JSON.stringify({ text: (prompt || "Please inspect the attached files.") + inlineAttachments, model: selection.model || undefined, effort: selectedEffort(chat,h) || undefined, autonomous, attachments:staged.items.map(file=>file.attachmentId), chatId: chat, messageId: nativeTurn?.messageId || null }),
         },
       );
       turn.id = started.turnId;

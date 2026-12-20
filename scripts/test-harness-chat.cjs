@@ -152,3 +152,15 @@ test("CLI stop button has type=button, is shown during harnessTurnActive, and in
  assert.match(harnessUi,/active\.controller\.abort\(\)/);
  assert.match(harnessUi,/bridge\.isMessageDone\?\.\(chat, saved\.messageId\)/);
 });
+
+test("getMessageContent returns current chat message content and durable turn recovery is wired in harness-ui",()=>{
+ const f=fixture();
+ f.context.history={messages:{"a1":{id:"a1",role:"assistant",content:"",done:true},"a2":{id:"a2",role:"assistant",content:"saved text",done:true}},currentId:"a2"};
+ assert.equal(f.context.bridge.getMessageContent("A","a1"),"");
+ assert.equal(f.context.bridge.getMessageContent("A","a2"),"saved text");
+ assert.equal(f.context.bridge.getMessageContent("B","a2"),"");
+ const harnessUi=fs.readFileSync(require("node:path").join(__dirname,"../static/harness/harness-ui.js"),"utf8");
+ assert.match(harnessUi,/chatId:\s*chat,\s*messageId:\s*nativeTurn\?\.messageId/);
+ assert.match(harnessUi,/state\.lastTurn\s*&&/);
+ assert.match(harnessUi,/bridge\.getMessageContent\?\.\(chat, saved\.messageId\)/);
+});

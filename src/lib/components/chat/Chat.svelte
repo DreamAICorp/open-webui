@@ -1624,6 +1624,9 @@
 		isMessageDone(targetChatId: string, messageId: string) {
 			return targetChatId === $chatId && history.messages[messageId]?.done === true;
 		},
+		getMessageContent(targetChatId: string, messageId: string) {
+			return targetChatId === $chatId ? String(history.messages[messageId]?.content || '') : '';
+		},
 		async resume(request: {chatId: string; messageId: string}) {
 			if (harnessTurnActive && harnessTurnChatId && harnessTurnChatId !== request.chatId) { harnessTurnActive = false; harnessTurnChatId = null; }
 			if (request.chatId !== $chatId || $temporaryChatEnabled || harnessTurnActive) throw new Error('Conversation indisponible ou réponse déjà suivie.');
