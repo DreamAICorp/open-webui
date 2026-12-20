@@ -1558,7 +1558,20 @@ async def get_sources_from_items(
                             or await has_access_to_file(file_id, 'read', user)
                             or ('file', file_id) in folder_items
                         ):
-                            if item.get('legacy'):
+                            if (file_object.meta or {}).get('content_only'):
+                                query_result = {
+                                    'documents': [[file_object.data.get('content', '')]],
+                                    'metadatas': [
+                                        [
+                                            {
+                                                'file_id': item.get('id'),
+                                                'name': file_object.filename,
+                                                'source': file_object.filename,
+                                            }
+                                        ]
+                                    ],
+                                }
+                            elif item.get('legacy'):
                                 collection_names.append(f'{file_id}')
                             else:
                                 collection_names.append(f'file-{file_id}')

@@ -2067,8 +2067,15 @@ async def process_file(
                 db=db,
             )
             hash = calculate_sha256_string(text_content)
+            embedding_available = bool(config.RAG_EMBEDDING_ENGINE) or getattr(request.app.state, 'ef', None) is not None
 
-            if config.BYPASS_EMBEDDING_AND_RETRIEVAL:
+            if config.BYPASS_EMBEDDING_AND_RETRIEVAL or not embedding_available:
+                if not config.BYPASS_EMBEDDING_AND_RETRIEVAL:
+                    log.warning(
+                        'No embedding model is loaded; keeping %s as extracted text only',
+                        file.filename,
+                    )
+                    await Files.update_file_metadata_by_id(file.id, {'content_only': True}, db=db)
                 await Files.update_file_data_by_id(file.id, {'status': 'completed', 'error': None}, db=db)
                 await Files.update_file_hash_by_id(file.id, hash, db=db)
                 await publish_event(
@@ -2118,11 +2125,12 @@ async def process_file(
                     if result:
                         # Fresh session for the final update.
                         async with get_async_db() as session:
+                            file_metadata_update = {'collection_name': collection_name}
+                            if (file.meta or {}).get('content_only'):
+                                file_metadata_update['content_only'] = False
                             await Files.update_file_metadata_by_id(
                                 file.id,
-                                {
-                                    'collection_name': collection_name,
-                                },
+                                file_metadata_update,
                                 db=session,
                             )
 
