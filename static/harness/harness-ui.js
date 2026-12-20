@@ -448,7 +448,7 @@ function projectWorkdir() {
     }
   }
   window.owvHarnessSession = { ensure, harness };
-  const runningChats = new Set();
+  const runningChats = new Map();
   const pendingTurnKey = chat => "owv:pending-turn:" + chat;
   async function resumePending(f, chat) {
     if (runningChats.has(chat)) return;
@@ -469,7 +469,7 @@ function projectWorkdir() {
       } catch (error) { toast("Reprise du goal : " + error.message); return; }
     }
     if (!saved.messageId) return;
-    runningChats.add(chat);
+    let activeRun = null;
     let nativeTurn, pending;
     try {
       const state = await json("/cockpit-sessions/v1/sessions/" + encodeURIComponent(saved.sid));
@@ -487,13 +487,19 @@ function projectWorkdir() {
       const initialContent = previousContent === "Erreur : la session du moteur a été interrompue." ? "" : previousContent;
       let text = initialContent || "Travail Codex en cours…";
       pending = {get textContent(){return text;},set textContent(value){text=String(value);nativeTurn.update(text);},setStatus(value){text=String(value);(nativeTurn.status||nativeTurn.update)(text);},activity(value){nativeTurn.activity?.(value);},scrollIntoView(){}};
-      await events(f, saved.sid, pending, {id:turnId,autonomous:state.autonomousGoal || saved.autonomous}, () => {}, true, initialContent);
+      const turn = {id:turnId, autonomous:state.autonomousGoal || saved.autonomous};
+      activeRun = { chat, sid: saved.sid, turn, nativeTurn, pending, started: Promise.resolve(true), finished: false };
+      runningChats.set(chat, activeRun);
+      await events(f, saved.sid, pending, turn, () => {}, true, initialContent);
       await nativeTurn.finish(pending.textContent || "Aucune réponse reçue du moteur.");
       localStorage.removeItem(pendingTurnKey(chat));
     } catch (error) {
       toast("Reprise Codex : " + error.message);
     } finally {
-      runningChats.delete(chat);
+      if (activeRun) {
+        activeRun.finished = true;
+        if (runningChats.get(chat) === activeRun) runningChats.delete(chat);
+      }
     }
   }
   const CLI_IMAGE_TYPES = /^image\/(?:png|jpeg|gif|webp)$/i;
@@ -546,6 +552,45 @@ function projectWorkdir() {
     }
     return blocks.length ? "\n\n" + blocks.join("\n\n") : "";
   }
+  async function steerActiveTurn(f, input, context) {
+    const { chat, h, selection, attachments, imageAttachments, fileAttachments, prompt, active } = context;
+    const bridge = f.contentWindow?.owvHarnessChat;
+    if (bridge?.version !== 1 || typeof bridge.followUp !== "function") {
+      toast("L’interface OWV doit être rechargée avant cet envoi. Votre message est conservé dans le champ.");
+      return;
+    }
+    let followedUp = null;
+    try {
+      const inlineAttachments = await formatCliAttachments(fileAttachments);
+      if (active.finished || runningChats.get(chat) !== active) return run(f, input);
+      const staged = imageAttachments.length ? await json('/cockpit-sessions/v1/sessions/'+encodeURIComponent(active.sid)+'/attachments',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({files:imageAttachments.map(file=>({id:file.id,name:file.name}))})}) : {items:[]};
+      if (active.finished || runningChats.get(chat) !== active) return run(f, input);
+      followedUp = await bridge.followUp({ chatId: chat, prompt, files: attachments });
+      if (active.finished || runningChats.get(chat) !== active) {
+        if (typeof bridge.removeFollowUp === "function") await bridge.removeFollowUp({ chatId: chat, ...followedUp });
+        return run(f, input);
+      }
+      try {
+        await json(
+          "/cockpit-sessions/v1/sessions/" + encodeURIComponent(active.sid) + "/turn",
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ text: (prompt || "Please inspect the attached files.") + inlineAttachments, model: selection.model || undefined, effort: selectedEffort(chat,h) || undefined, autonomous: false, attachments: staged.items.map(file=>file.attachmentId) }),
+          },
+        );
+      } catch (error) {
+        if (followedUp && typeof bridge.removeFollowUp === "function") {
+          await bridge.removeFollowUp({ chatId: chat, ...followedUp }).catch(() => {});
+        }
+        throw error;
+      }
+      input.innerText = "";
+      input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: null }));
+    } catch (error) {
+      toast(error.message);
+    }
+  }
   async function run(f, input) {
     const chat = idOf(f),
       h = harness(chat),
@@ -555,13 +600,25 @@ function projectWorkdir() {
     const fileAttachments = attachments.filter(file => !isCliImageAttachment(file));
     let prompt = (input.innerText || input.textContent || "").trim();
     if (!chat || (!prompt && !attachments.length)) return;
+    const active = runningChats.get(chat);
+    if (active) {
+      const ready = await active.started;
+      if (ready && !active.finished && runningChats.get(chat) === active) {
+        return steerActiveTurn(f, input, { chat, h, selection, attachments, imageAttachments, fileAttachments, prompt, active });
+      }
+    }
     if (runningChats.has(chat)) { toast("Une réponse est déjà en cours dans cette conversation."); return; }
     const bridge = f.contentWindow?.owvHarnessChat;
     if (bridge?.version !== 1) {
       toast("L’interface OWV doit être rechargée avant cet envoi. Votre message est conservé dans le champ.");
       return;
     }
-    runningChats.add(chat);
+    const runState = { chat, sid: null, turn: null, nativeTurn: null, pending: null, finished: false };
+    let resolveStarted;
+    runState.started = new Promise(resolve => { resolveStarted = resolve; });
+    let startedResolved = false;
+    const markStarted = value => { if (!startedResolved) { startedResolved = true; resolveStarted(value); } };
+    runningChats.set(chat, runState);
     const name = (H.find((x) => x[0] === h) || H[0])[1];
     let pending, nativeTurn;
     const controls = ['owv-harness-picker','owv-connection-picker','owv-execution-picker','model-selector-model-button'].map(id=>f.contentDocument?.getElementById(id)).filter(Boolean);
@@ -569,10 +626,12 @@ function projectWorkdir() {
     controls.forEach(control=>control.disabled=true);
     try {
       const sid = await ensure(chat, h, selection);
+      runState.sid = sid;
       const inlineAttachments = await formatCliAttachments(fileAttachments);
       const staged = imageAttachments.length ? await json('/cockpit-sessions/v1/sessions/'+encodeURIComponent(sid)+'/attachments',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({files:imageAttachments.map(file=>({id:file.id,name:file.name}))})}) : {items:[]};
       if (bridge?.version === 1) {
         nativeTurn = await bridge.begin({chatId:chat,prompt,model:selection.model||'auto',name,agentId:selection.agentId,files:attachments});
+        runState.nativeTurn = nativeTurn;
     input.innerText = "";
     input.dispatchEvent(
       new InputEvent("input", {
@@ -584,6 +643,7 @@ function projectWorkdir() {
 
         let text = 'Réflexion…';
         pending = {get textContent(){return text;},set textContent(value){text=String(value);nativeTurn.update(text);},setStatus(value){text=String(value);(nativeTurn.status||nativeTurn.update)(text);},activity(value){nativeTurn.activity?.(value);},scrollIntoView(){}};
+        runState.pending = pending;
         pending.setStatus("Préparation de la session…");
       }
       let autonomous = false;
@@ -601,6 +661,7 @@ function projectWorkdir() {
       }
       let ready, failed;
       const turn = { id: null, autonomous };
+      runState.turn = turn;
       const subscribed = new Promise((resolve, reject) => { ready = resolve; failed = reject; });
       const stream = events(f, sid, pending, turn, ready);
       stream.catch(failed);
@@ -614,6 +675,7 @@ function projectWorkdir() {
         },
       );
       turn.id = started.turnId;
+      markStarted(true);
       if (nativeTurn?.messageId) localStorage.setItem(pendingTurnKey(chat), JSON.stringify({sid,turnId:turn.id,messageId:nativeTurn.messageId,autonomous}));
       toast(name + " travaille dans sa session persistante.");
       await stream;
@@ -627,7 +689,9 @@ function projectWorkdir() {
       if(nativeTurn)try {await nativeTurn.finish(pending?.textContent||'Réponse interrompue.');localStorage.removeItem(pendingTurnKey(chat));}
       catch(error){toast('Échec de sauvegarde OWV : '+error.message);}
       controls.forEach((control,i)=>control.disabled=disabled[i]);
-      runningChats.delete(chat);
+      runState.finished = true;
+      if (runningChats.get(chat) === runState) runningChats.delete(chat);
+      markStarted(false);
     }
   }
     const ICONS={

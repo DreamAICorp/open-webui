@@ -20,7 +20,8 @@ function fixture(){
  let resolve,reject,n=0;
  const initial=new Promise((a,b)=>{resolve=a;reject=b;});
  const calls=[],audioEvents=[];
- const context={eventTarget:{dispatchEvent:e=>audioEvents.push(e)},CustomEvent:class{constructor(type,options){this.type=type;this.detail=options.detail;}},dispatchCallOverlayAudio:(m,final)=>audioEvents.push({type:'audio',id:m.id,content:m.content,final}),$settings:{},$showCallOverlay:false,history:{messages:{},currentId:null},$chatId:'A',$temporaryChatEnabled:false,chat:null,uuidv4:()=>String(++n),localStorage:{token:'test'},WEBUI_API_BASE_URL:'/api/v1',hasPendingAssistantLeaf:()=>false,createMessagesList:h=>Object.values(h.messages),updateChatById:async(id,chat,body)=>{calls.push({chat,body});return initial;},fetch:async(url,options)=>{calls.push({url,options});return {ok:true};}};
+ const visualWindow={};visualWindow.parent=visualWindow;
+ const context={window:visualWindow,eventTarget:{dispatchEvent:e=>audioEvents.push(e)},CustomEvent:class{constructor(type,options){this.type=type;this.detail=options.detail;}},dispatchCallOverlayAudio:(m,final)=>audioEvents.push({type:'audio',id:m.id,content:m.content,final}),$settings:{},$showCallOverlay:false,history:{messages:{},currentId:null},$chatId:'A',$temporaryChatEnabled:false,chat:null,uuidv4:()=>String(++n),localStorage:{token:'test'},WEBUI_API_BASE_URL:'/api/v1',hasPendingAssistantLeaf:()=>false,createMessagesList:(h,id)=>{const out=[];let cur=id;const seen=new Set();while(cur!=null&&h.messages[cur]&&!seen.has(cur)){seen.add(cur);out.push(h.messages[cur]);cur=h.messages[cur].parentId;}return out.reverse();},updateChatById:async(id,chat,body)=>{calls.push({chat,body});return initial;},fetch:async(url,options)=>{calls.push({url,options});return {ok:true};}};
  vm.createContext(context);
  const part=src.slice(src.indexOf('\tlet harnessTurnActive ='),src.indexOf('\tonMount(() => {',src.indexOf('\tlet harnessTurnActive =')));
  vm.runInContext(ts.transpileModule(part+';this.bridge=harnessChatBridge;',{}).outputText,context);
@@ -99,4 +100,71 @@ test('CLI response emits native voice lifecycle and streams audio only in its or
  await turn.finish('Final sentence.');assert.equal(f.audioEvents.at(-2).final,true);assert.equal(f.audioEvents.at(-1).type,'chat:finish');
  const g=fixture(),pending=g.context.bridge.begin(request);g.resolve({id:'A'});const other=await pending;g.context.$chatId='B';g.audioEvents.length=0;
  other.update('Foreign content');await other.finish('Foreign final');assert.equal(g.audioEvents.length,0);
+});
+
+test('a follow-up message is inserted before the active assistant response and persisted',async()=>{
+ const f=fixture(),p=f.context.bridge.begin(request);f.resolve({id:'A'});const turn=await p;
+ turn.update('partial');
+ const result=await f.context.bridge.followUp({chatId:'A',prompt:'change direction',files:[{id:'f1',name:'shot.png'}]});
+ assert.equal(result.userMessageId,'3');
+ assert.equal(result.assistantMessageId,'2');
+ assert.equal(f.context.history.currentId,'2');
+ assert.deepEqual(Array.from(f.context.history.messages['1'].childrenIds),['3']);
+ assert.equal(f.context.history.messages['3'].parentId,'1');
+ assert.deepEqual(Array.from(f.context.history.messages['3'].childrenIds),['2']);
+ assert.equal(f.context.history.messages['3'].role,'user');
+ assert.equal(f.context.history.messages['3'].content,'change direction');
+ assert.deepEqual(JSON.parse(JSON.stringify(f.context.history.messages['3'].files)),[{id:'f1',name:'shot.png'}]);
+ assert.equal(f.context.history.messages['2'].parentId,'3');
+ assert.equal(f.context.history.messages['2'].content,'partial');
+ assert.equal(f.context.history.messages['2'].done,false);
+ const saved=f.calls.at(-1);
+ assert.equal(saved.chat,'A');
+ assert.deepEqual(JSON.parse(JSON.stringify(saved.body.messages.map(m=>m.id))),['1','3','2']);
+ assert.equal(saved.body.history.messages['2'].parentId,'3');
+ await turn.finish('final');
+ assert.equal(f.context.history.messages['2'].content,'final');
+ assert.equal(f.calls.at(-1).url,'/api/v1/chats/A/messages/2');
+});
+
+test('multiple follow-ups keep chronological order before the active assistant response',async()=>{
+ const f=fixture(),p=f.context.bridge.begin(request);f.resolve({id:'A'});const turn=await p;
+ await f.context.bridge.followUp({chatId:'A',prompt:'first steer'});
+ turn.update('partial');
+ await f.context.bridge.followUp({chatId:'A',prompt:'second steer'});
+ assert.equal(f.context.history.currentId,'2');
+ assert.equal(f.context.history.messages['2'].parentId,'4');
+ assert.deepEqual(Array.from(f.context.history.messages['1'].childrenIds),['3']);
+ assert.deepEqual(Array.from(f.context.history.messages['3'].childrenIds),['4']);
+ assert.deepEqual(Array.from(f.context.history.messages['4'].childrenIds),['2']);
+ assert.equal(f.context.history.messages['3'].content,'first steer');
+ assert.equal(f.context.history.messages['4'].content,'second steer');
+ assert.equal(f.context.history.messages['2'].content,'partial');
+ assert.deepEqual(JSON.parse(JSON.stringify(f.calls.at(-1).body.messages.map(m=>m.id))),['1','3','4','2']);
+});
+
+test('follow-up is refused when no CLI turn is active, on another chat, or in temporary chat',async()=>{
+ const f=fixture();
+ await assert.rejects(f.context.bridge.followUp({chatId:'A',prompt:'too early'}),/en cours|indisponible/);
+ const g=fixture(),p=g.context.bridge.begin(request);g.resolve({id:'A'});const turn=await p;
+ await assert.rejects(g.context.bridge.followUp({chatId:'B',prompt:'wrong chat'}),/en cours|indisponible/);
+ g.context.$temporaryChatEnabled=true;
+ await assert.rejects(g.context.bridge.followUp({chatId:'A',prompt:'temp'}),/en cours|indisponible/);
+ await turn.finish('done');
+ await assert.rejects(g.context.bridge.followUp({chatId:'A',prompt:'after finish'}),/en cours|indisponible/);
+});
+
+test('a refused follow-up turn can be rolled back without losing the active assistant state',async()=>{
+ const f=fixture(),p=f.context.bridge.begin(request);f.resolve({id:'A'});const turn=await p;
+ turn.update('partial');
+ const added=await f.context.bridge.followUp({chatId:'A',prompt:'steer'});
+ await f.context.bridge.removeFollowUp({chatId:'A',...added});
+ assert.equal(f.context.history.currentId,'2');
+ assert.deepEqual(Array.from(f.context.history.messages['1'].childrenIds),['2']);
+ assert.equal(f.context.history.messages['2'].parentId,'1');
+ assert.equal(f.context.history.messages['2'].content,'partial');
+ assert.equal(f.context.history.messages['3'],undefined);
+ assert.deepEqual(JSON.parse(JSON.stringify(f.calls.at(-1).body.messages.map(m=>m.id))),['1','2']);
+ await turn.finish('final');
+ assert.equal(f.context.history.messages['2'].content,'final');
 });

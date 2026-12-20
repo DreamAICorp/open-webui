@@ -1635,6 +1635,91 @@
 			harnessTurnActive = true;
 			return {...harnessTurn($chatId,messageId),content:message.content || ''};
 		},
+		async followUp(request: {chatId: string; prompt: string; files?: any[]}) {
+			if (request.chatId !== $chatId || $temporaryChatEnabled || !harnessTurnActive) {
+				throw new Error('Aucune réponse CLI en cours dans cette conversation.');
+			}
+			if ((!request.prompt?.trim() && !request.files?.length)) throw new Error('Message CLI vide.');
+			const assistantMessage = Object.values(history.messages).find(
+				(message: any) =>
+					message?.role === 'assistant' && !message.done && (message.childrenIds?.length ?? 0) === 0
+			) as any;
+			if (!assistantMessage || assistantMessage.parentId == null) {
+				throw new Error('Réponse CLI en cours introuvable.');
+			}
+			const assistantId = assistantMessage.id;
+			const parentId = assistantMessage.parentId;
+			const parent = history.messages[parentId];
+			if (!parent) throw new Error('Message parent introuvable.');
+			const userId = uuidv4();
+			const timestamp = Math.floor(Date.now() / 1000);
+			const childrenIds = [...(parent.childrenIds ?? [])];
+			const assistantIndex = childrenIds.indexOf(assistantId);
+			if (assistantIndex < 0) childrenIds.push(userId);
+			else childrenIds.splice(assistantIndex, 1, userId);
+			const previousHistory = history;
+			const nextHistory = {
+				...history,
+				messages: {
+					...history.messages,
+					[parentId]: { ...parent, childrenIds },
+					[userId]: {
+						id: userId,
+						parentId,
+						childrenIds: [assistantId],
+						role: 'user',
+						content: request.prompt ?? '',
+						timestamp,
+						models: assistantMessage.model ? [assistantMessage.model] : [],
+						...(request.files?.length ? { files: request.files } : {})
+					},
+					[assistantId]: { ...assistantMessage, parentId: userId }
+				}
+			};
+			history = nextHistory;
+			try {
+				const saved = await updateChatById(localStorage.token, request.chatId, {
+					history: nextHistory,
+					messages: createMessagesList(nextHistory, nextHistory.currentId)
+				});
+				if ($chatId === request.chatId) chat = saved;
+			} catch (error) {
+				if ($chatId === request.chatId && history === nextHistory) history = previousHistory;
+				throw error;
+			}
+			return { userMessageId: userId, assistantMessageId: assistantId };
+		},
+		async removeFollowUp(request: { chatId: string; userMessageId: string; assistantMessageId: string }) {
+			if (request.chatId !== $chatId || $temporaryChatEnabled) return;
+			const userMessage = history.messages[request.userMessageId];
+			const assistantMessage = history.messages[request.assistantMessageId];
+			if (!userMessage || !assistantMessage || assistantMessage.parentId !== request.userMessageId) return;
+			const parentId = userMessage.parentId;
+			const parent = history.messages[parentId];
+			if (!parent) return;
+			const childrenIds = [...(parent.childrenIds ?? [])].filter(
+				(id) => id !== request.assistantMessageId
+			).map((id) => (id === request.userMessageId ? request.assistantMessageId : id));
+			const messages = {
+				...history.messages,
+				[parentId]: { ...parent, childrenIds },
+				[request.assistantMessageId]: { ...assistantMessage, parentId }
+			};
+			delete messages[request.userMessageId];
+			const previousHistory = history;
+			const nextHistory = { ...history, messages };
+			history = nextHistory;
+			try {
+				const saved = await updateChatById(localStorage.token, request.chatId, {
+					history: nextHistory,
+					messages: createMessagesList(nextHistory, nextHistory.currentId)
+				});
+				if ($chatId === request.chatId) chat = saved;
+			} catch (error) {
+				if ($chatId === request.chatId && history === nextHistory) history = previousHistory;
+				throw error;
+			}
+		},
 		async begin(request: {chatId: string; prompt: string; model: string; name: string; agentId?: string; files?: any[]}) {
 			if (request.chatId !== $chatId || $temporaryChatEnabled || harnessTurnActive || hasPendingAssistantLeaf()) {
 				throw new Error('Conversation indisponible ou réponse déjà en cours.');
@@ -3209,24 +3294,27 @@
 	const submitHandler = async (userPrompt, { _raw = false } = {}) => {
 		// A turn that ended without finish() (adapter restart, stream error) must not lock the composer forever: only a real pending reply blocks.
 		if (harnessTurnActive && !hasPendingAssistantLeaf()) harnessTurnActive = false;
-		if (harnessTurnActive) {
+
+		let cliControls = null;
+		if (nativeHarness) {
+			await nativeHarness.ready;
+			const controls = nativeHarness.controls;
+			if (controls && controls.selected($chatId || draftChatId()) !== 'owv') cliControls = controls;
+		}
+		if (harnessTurnActive && !cliControls) {
 			toast.error('Une réponse CLI est déjà en cours.');
 			return;
 		}
 
-		if (nativeHarness) {
-			await nativeHarness.ready;
-			const controls = nativeHarness.controls;
-			if (controls && controls.selected($chatId || draftChatId()) !== 'owv') {
-				if ($temporaryChatEnabled) { toast.error('Enregistre cette conversation avant de lancer un CLI.'); return; }
-				if (files.some(file=>!file.id || file.status === 'uploading' || file.status === 'error')) { toast.error('Attends la fin du téléversement des pièces jointes.'); return; }
-				if (!$chatId) {
-					await initChatHandler(history);
-					controls.promoteDraft($chatId);
-				}
-				await controls.submit($chatId, String(userPrompt), () => { clearCommandInput(); files = []; }, [...files]);
-				return;
+		if (cliControls) {
+			if ($temporaryChatEnabled) { toast.error('Enregistre cette conversation avant de lancer un CLI.'); return; }
+			if (files.some(file=>!file.id || file.status === 'uploading' || file.status === 'error')) { toast.error('Attends la fin du téléversement des pièces jointes.'); return; }
+			if (!$chatId) {
+				await initChatHandler(history);
+				cliControls.promoteDraft($chatId);
 			}
+			await cliControls.submit($chatId, String(userPrompt), () => { clearCommandInput(); files = []; }, [...files]);
+			return;
 		}
         if (hermesAgent) {
             if ($temporaryChatEnabled) { toast.error('Enregistre la conversation avant de contacter un agent.'); return; }
