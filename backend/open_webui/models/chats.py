@@ -909,14 +909,37 @@ class ChatTable:
         }
 
     @staticmethod
-    def merge_history(existing_history: dict | None, incoming_history: dict | None) -> dict:
+    def _is_placeholder_assistant_content(content: Any) -> bool:
+        text = str(content or '').strip()
+        return not text or text in ('Réflexion…', 'Travail Codex en cours…', 'Préparation de la session…')
+
+    @classmethod
+    def merge_history(cls, existing_history: dict | None, incoming_history: dict | None) -> dict:
         existing = (existing_history or {}).get('messages') or {}
         incoming = (incoming_history or {}).get('messages') or {}
-        merged = {
-            message_id: {**message, 'childrenIds': []}
-            for message_id, message in {**existing, **incoming}.items()
-            if isinstance(message, dict)
-        }
+        merged = {}
+        for message_id in (*existing.keys(), *(k for k in incoming.keys() if k not in existing)):
+            ex = existing.get(message_id)
+            inc = incoming.get(message_id)
+            if isinstance(ex, dict) and isinstance(inc, dict):
+                msg = {**ex, **inc}
+                # Never let a stale browser snapshot overwrite a persisted non-empty assistant reply with empty/placeholder/undone state.
+                if ex.get('role') == 'assistant' and not cls._is_placeholder_assistant_content(ex.get('content')):
+                    if cls._is_placeholder_assistant_content(inc.get('content')) or (ex.get('done') is True and inc.get('done') is False):
+                        msg['content'] = ex['content']
+                        if ex.get('done') is True:
+                            msg['done'] = True
+                            msg['statusHistory'] = ex.get('statusHistory', [])
+                        if ex.get('cliActivities') and not inc.get('cliActivities'):
+                            msg['cliActivities'] = ex['cliActivities']
+                for meta_key in ('cliSessionId', 'cliTurnId'):
+                    if ex.get(meta_key) and not inc.get(meta_key):
+                        msg[meta_key] = ex[meta_key]
+                merged[message_id] = {**msg, 'childrenIds': []}
+            elif isinstance(inc, dict):
+                merged[message_id] = {**inc, 'childrenIds': []}
+            elif isinstance(ex, dict):
+                merged[message_id] = {**ex, 'childrenIds': []}
 
         for message_id, message in merged.items():
             parent_id = message.get('parentId')

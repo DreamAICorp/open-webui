@@ -1590,6 +1590,15 @@
 			messageId: assistantId,
 			update,
 			status,
+			async setSession(cliSessionId: string, cliTurnId: string | null = null) {
+				if (!cliSessionId) return;
+				try { change({ cliSessionId, ...(cliTurnId ? { cliTurnId } : {}) }); } catch {}
+				await fetch(`${WEBUI_API_BASE_URL}/chats/${encodeURIComponent(boundChatId)}/messages/${assistantId}`, {
+					method: 'POST',
+					headers: { 'content-type': 'application/json', authorization: `Bearer ${localStorage.token}` },
+					body: JSON.stringify({ cliSessionId, ...(cliTurnId ? { cliTurnId } : {}) })
+				}).catch(() => {});
+			},
 			activity(activity: Record<string, any>) {
 				const current = $chatId === boundChatId ? history : boundHistory;
 				const activities = [...(current.messages[assistantId].cliActivities || [])];
@@ -1626,6 +1635,15 @@
 		},
 		getMessageContent(targetChatId: string, messageId: string) {
 			return targetChatId === $chatId ? String(history.messages[messageId]?.content || '') : '';
+		},
+		findPendingCliMessage(targetChatId: string) {
+			if (targetChatId !== $chatId) return null;
+			const candidates = (Object.values(history.messages || {}) as any[])
+				.filter((m) => m?.role === 'assistant' && m.cliSessionId && (!m.done || !String(m.content || '').trim()))
+				.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+			const top = candidates[0];
+			if (!top) return null;
+			return { messageId: top.id, sid: top.cliSessionId, turnId: top.cliTurnId || null, done: !!top.done, content: top.content || '' };
 		},
 		async resume(request: {chatId: string; messageId: string}) {
 			if (harnessTurnActive && harnessTurnChatId && harnessTurnChatId !== request.chatId) { harnessTurnActive = false; harnessTurnChatId = null; }

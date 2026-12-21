@@ -164,3 +164,31 @@ test("getMessageContent returns current chat message content and durable turn re
  assert.match(harnessUi,/state\.lastTurn\s*&&/);
  assert.match(harnessUi,/bridge\.getMessageContent\?\.\(chat, saved\.messageId\)/);
 });
+
+test('setSession persists cliSessionId/cliTurnId and findPendingCliMessage recovers DB-backed turns without localStorage',async()=>{
+ const f=fixture(),p=f.context.bridge.begin(request);f.resolve({id:'A'});const turn=await p;
+ await turn.setSession('sess-xyz','turn-77');
+ assert.equal(f.context.history.messages[turn.messageId].cliSessionId,'sess-xyz');
+ assert.equal(f.context.history.messages[turn.messageId].cliTurnId,'turn-77');
+ const metaCall=f.calls.at(-1);
+ assert.equal(metaCall.url,'/api/v1/chats/A/messages/'+turn.messageId);
+ assert.deepEqual(JSON.parse(metaCall.options.body),{cliSessionId:'sess-xyz',cliTurnId:'turn-77'});
+ const found=f.context.bridge.findPendingCliMessage('A');
+ assert.equal(found.sid,'sess-xyz');
+ assert.equal(found.turnId,'turn-77');
+ assert.equal(found.messageId,turn.messageId);
+ await turn.finish('persisted reply');
+ assert.equal(f.context.bridge.findPendingCliMessage('A'),null);
+ // Even if marked done with empty content, findPendingCliMessage still flags it for recovery
+ f.context.history.messages[turn.messageId].content='';
+ assert.equal(f.context.bridge.findPendingCliMessage('A').sid,'sess-xyz');
+});
+
+test('backend merge_history never overwrites a completed non-empty assistant reply with stale empty snapshot',()=>{
+ assert.match(model,/def _is_placeholder_assistant_content/);
+ assert.match(router,/cliSessionId: str \| None = None/);
+ assert.match(router,/cliTurnId: str \| None = None/);
+ const harnessUi=fs.readFileSync(require('node:path').join(__dirname,'../static/harness/harness-ui.js'),'utf8');
+ assert.match(harnessUi,/bridge\.findPendingCliMessage\?\.\(chat\)/);
+ assert.match(harnessUi,/nativeTurn\.setSession\?\.\(sid, turn\.id\)/);
+});

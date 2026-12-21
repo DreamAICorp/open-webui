@@ -487,6 +487,12 @@ function projectWorkdir() {
     const bridge = f.contentWindow?.owvHarnessChat;
     if (bridge?.version !== 1 || typeof bridge.resume !== "function") return;
     if (!saved?.sid) {
+      const dbPending = bridge.findPendingCliMessage?.(chat);
+      if (dbPending?.sid && dbPending?.messageId) {
+        saved = { sid: dbPending.sid, turnId: dbPending.turnId, messageId: dbPending.messageId, initialContent: dbPending.content || "" };
+      }
+    }
+    if (!saved?.sid) {
       const sid = localStorage.getItem(key(chat, "codex"));
       if (!sid || typeof bridge.resumeLatest !== "function") return;
       try {
@@ -685,7 +691,10 @@ function projectWorkdir() {
       );
       turn.id = started.turnId;
       runState.turnId = started.turnId;
-      if (nativeTurn?.messageId) localStorage.setItem(pendingTurnKey(chat), JSON.stringify({sid,turnId:turn.id,messageId:nativeTurn.messageId,autonomous}));
+      if (nativeTurn?.messageId) {
+        localStorage.setItem(pendingTurnKey(chat), JSON.stringify({sid,turnId:turn.id,messageId:nativeTurn.messageId,autonomous}));
+        void nativeTurn.setSession?.(sid, turn.id);
+      }
       toast(name + " travaille dans sa session persistante.");
       await stream;
       if (pending && (!pending.textContent.trim() || pending.textContent === "Réflexion…")) {

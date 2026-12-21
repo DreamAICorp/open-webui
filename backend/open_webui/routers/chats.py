@@ -1423,10 +1423,12 @@ async def update_chat_by_id(
 # UpdateChatMessageById
 ############################
 class MessageForm(BaseModel):
-    content: str
+    content: str | None = None
     done: bool | None = None
     statusHistory: list[dict] | None = None
     cliActivities: list[dict] | None = None
+    cliSessionId: str | None = None
+    cliTurnId: str | None = None
 
 
 @router.post('/{id}/messages/{message_id}', response_model=ChatResponse | None)
@@ -1456,10 +1458,12 @@ async def update_chat_message_by_id(
         id,
         message_id,
         {
-            'content': form_data.content,
+            **({'content': form_data.content} if form_data.content is not None else {}),
             **({'done': form_data.done} if form_data.done is not None else {}),
             **({'statusHistory': form_data.statusHistory} if form_data.statusHistory is not None else {}),
             **({'cliActivities': form_data.cliActivities} if form_data.cliActivities is not None else {}),
+            **({'cliSessionId': form_data.cliSessionId} if form_data.cliSessionId is not None else {}),
+            **({'cliTurnId': form_data.cliTurnId} if form_data.cliTurnId is not None else {}),
         },
     )
 
