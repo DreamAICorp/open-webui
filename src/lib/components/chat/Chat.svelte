@@ -442,6 +442,7 @@
 	let chatVariables = {};
 	let showChatVariablesModal = false;
 	let loadedChatIdProp = '';
+	let chatLoadSeq = 0;
 	let currentDraftKey = '';
 
 	$: toolApprovalMode =
@@ -829,16 +830,32 @@
 
 	const navigateHandler = async () => {
 		noteChatDebug('navigateHandler start');
+		const seq = ++chatLoadSeq;
+		const targetChatId = chatIdProp;
+		const outgoingChatId = $chatId;
 		// Mark the outgoing chat as read before loading the new one.
 		// $chatId still holds the previous chat here — loadChat() updates it.
-		if ($chatId && $chatId !== chatIdProp && !$temporaryChatEnabled) {
-			noteChatDebug('marking outgoing chat read', { outgoingChatId: $chatId });
-			updateLastReadAt($chatId);
+		if (outgoingChatId && outgoingChatId !== targetChatId && !$temporaryChatEnabled) {
+			noteChatDebug('marking outgoing chat read', { outgoingChatId });
+			updateLastReadAt(outgoingChatId);
 		}
 
 		clearTimeout(saveControlsTimer);
-		await saveControls();
+		const pendingSave = saveControls();
 		loading = true;
+
+		// Clear previous chat state immediately so a heavy outgoing chat never bleeds onto the next chat.
+		if (outgoingChatId !== targetChatId) {
+			chat = null;
+			tags = [];
+			taskIds = null;
+			chatTasks = [];
+			serverContextUsage = null;
+			history = { messages: {}, currentId: null };
+			chatTitle.set('');
+			harnessTurnActive = false;
+			harnessTurnChatId = null;
+		}
 
 		prompt = '';
 		messageInput?.setText('');
@@ -850,23 +867,29 @@
 		webSearchEnabled = false;
 		imageGenerationEnabled = false;
 
+		await pendingSave;
+		if (seq !== chatLoadSeq) return;
+
 		const storageChatInput = sessionStorage.getItem(
-			`chat-input${chatIdProp ? `-${chatIdProp}` : ''}`
+			`chat-input${targetChatId ? `-${targetChatId}` : ''}`
 		);
 
-		const loaded = chatIdProp ? await loadChat() : false;
+		const loaded = targetChatId ? await loadChat(seq, targetChatId) : false;
+		if (seq !== chatLoadSeq) return;
 		noteChatDebug('loadChat completed inside navigateHandler', { loaded });
 		if (loaded) {
 			await tick();
+			if (seq !== chatLoadSeq) return;
 			loading = false;
 			noteChatDebug('embedded chat loading false');
 			window.setTimeout(() => scrollToBottom(), 0);
 
 			await tick();
+			if (seq !== chatLoadSeq) return;
 
 			// Mark chat read when initially loading it
-			if (chatIdProp && !$temporaryChatEnabled) {
-				updateLastReadAt(chatIdProp);
+			if (targetChatId && !$temporaryChatEnabled) {
+				updateLastReadAt(targetChatId);
 			}
 
 			// Process any queued requests if the chat is idle
@@ -2173,6 +2196,10 @@
 
 	const initNewChat = async () => {
 		console.log('initNewChat');
+		++chatLoadSeq;
+		loadedChatIdProp = '';
+		harnessTurnActive = false;
+		harnessTurnChatId = null;
 		resetWebSearchConfirmation();
 
 		// Mark the outgoing chat as read before resetting; in-place created chats
@@ -2417,10 +2444,13 @@
 		messageInput?.focus({ preventScroll: true });
 	};
 
-	const loadChat = async () => {
+	const loadChat = async (expectedSeq: number | null = null, expectedChatId: string | null = null) => {
 		noteChatDebug('loadChat start');
+		const seq = expectedSeq ?? ++chatLoadSeq;
+		const targetChatId = expectedChatId || chatIdProp || $chatId;
+		const isStale = () => seq !== chatLoadSeq || (!!targetChatId && $chatId !== targetChatId);
 		// chatIdProp is empty for chats started from the home page (URL set via replaceState)
-		chatId.set(chatIdProp || $chatId);
+		chatId.set(targetChatId);
 		noteChatDebug('loadChat set active chat id');
 
 		if ($temporaryChatEnabled) {
@@ -2428,10 +2458,11 @@
 			temporaryChatEnabled.set(false);
 		}
 
-		chat = await getChatById(localStorage.token, $chatId).catch(async (error) => {
+		const fetchedChat = await getChatById(localStorage.token, targetChatId).catch(async (error) => {
+			if (isStale()) return null;
 			console.error('[note-chat] getChatById failed', {
 				chatIdProp,
-				activeChatId: $chatId,
+				activeChatId: targetChatId,
 				error
 			});
 			if (!embedded) {
@@ -2439,6 +2470,8 @@
 			}
 			return null;
 		});
+		if (isStale()) return false;
+		chat = fetchedChat;
 		noteChatDebug('getChatById completed', {
 			found: !!chat,
 			chatId: chat?.id,
@@ -2447,14 +2480,16 @@
 		});
 
 		if (chat) {
-			tags = await getTagsById(localStorage.token, $chatId).catch(async (error) => {
+			const fetchedTags = await getTagsById(localStorage.token, targetChatId).catch(async (error) => {
 				console.warn('[note-chat] getTagsById failed; continuing without tags', {
 					chatIdProp,
-					activeChatId: $chatId,
+					activeChatId: targetChatId,
 					error
 				});
 				return [];
 			});
+			if (isStale()) return false;
+			tags = fetchedTags;
 			noteChatDebug('getTagsById completed', { tagCount: tags?.length ?? 0 });
 
 			const chatContent = chat.chat;
@@ -2537,16 +2572,17 @@
 				// work (follow-ups, title gen) that shouldn't block the input.
 				const activeTaskIds = taskIds;
 				const currentMessage = history.currentId ? history.messages[history.currentId] : null;
-				const pendingTaskIds = await getTaskIdsByChatId(localStorage.token, $chatId)
+				const pendingTaskIds = await getTaskIdsByChatId(localStorage.token, targetChatId)
 					.then((res) => res?.task_ids ?? [])
 					.catch((error) => {
 						console.warn('[note-chat] getTaskIdsByChatId failed; continuing without tasks', {
 							chatIdProp,
-							activeChatId: $chatId,
+							activeChatId: targetChatId,
 							error
 						});
 						return [];
 					});
+				if (isStale()) return false;
 				noteChatDebug('task reconciliation completed', {
 					pendingTaskCount: pendingTaskIds.length,
 					hasCurrentMessage: !!currentMessage
@@ -4241,19 +4277,20 @@
 	};
 
 	const saveControls = async () => {
-		if (!$chatId || $temporaryChatEnabled) return;
+		const savingChatId = $chatId;
+		if (!savingChatId || $temporaryChatEnabled || !chat || chat.id !== savingChatId) return;
 		const loaded = chat?.chat ?? {};
 		if (equal(params, loaded.params ?? {}) && equal(chatFiles, loaded.files ?? [])) return;
 
-		const res = await updateChatById(localStorage.token, $chatId, {
+		const res = await updateChatById(localStorage.token, savingChatId, {
 			params,
 			files: chatFiles
 		}).catch((err) => {
 			console.error('[controls autosave]', err);
 			return null;
 		});
-		// Refresh the dedupe baseline so a later revert still saves.
-		if (res) chat = res;
+		// Refresh the dedupe baseline only if we are still on the same chat.
+		if (res && $chatId === savingChatId) chat = res;
 	};
 
 	const MAX_DRAFT_LENGTH = 5000;

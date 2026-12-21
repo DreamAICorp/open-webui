@@ -192,3 +192,12 @@ test('backend merge_history never overwrites a completed non-empty assistant rep
  assert.match(harnessUi,/bridge\.findPendingCliMessage\?\.\(chat\)/);
  assert.match(harnessUi,/nativeTurn\.setSession\?\.\(sid, turn\.id\)/);
 });
+
+test('navigateHandler and loadChat guard against stale cross-chat overwrites with chatLoadSeq',()=>{
+ assert.match(src,/let chatLoadSeq = 0;/);
+ assert.match(src,/const seq = \+\+chatLoadSeq;/);
+ assert.match(src,/const isStale = \(\) => seq !== chatLoadSeq/);
+ assert.match(src,/if \(isStale\(\)\) return false;/);
+ assert.match(src,/if \(res && \$chatId === savingChatId\) chat = res;/);
+ assert.match(src,/if \(outgoingChatId !== targetChatId\) \{\s*chat = null;\s*tags = \[\];/);
+});

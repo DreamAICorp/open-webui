@@ -110,6 +110,9 @@
 	// Structural changes (currentId change) always rebuild immediately.
 	const handleHistoryChange = (currentId, _messages) => {
 		if (!currentId) {
+			cancelAnimationFrame(pendingRebuild);
+			pendingRebuild = null;
+			lastCurrentId = null;
 			messages = [];
 			return;
 		}
