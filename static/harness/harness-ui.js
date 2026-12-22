@@ -254,7 +254,7 @@ function projectWorkdir() {
       else pending.textContent = label;
       pending.scrollIntoView({ block: "end" });
     }, 5000);
-    let lastSeq = 0, reconnects = 0, emptyStreams = 0, fatal = false;
+    let lastSeq = 0, connections = 0, reconnects = 0, emptyStreams = 0, fatal = false;
     try {
       for (;;) {
         if (signal?.aborted) {
@@ -283,7 +283,6 @@ function projectWorkdir() {
           await new Promise(resolve => setTimeout(resolve, Math.min(3000, 300 * reconnects)));
           continue;
         }
-        const reconnected = reconnects > 0;
         onReady(); reconnects = 0;
         const reader = r.body.getReader();
         const onAbort = () => {
@@ -299,24 +298,24 @@ function projectWorkdir() {
         }
         let gotEvent = false;
         let lostTimer = null;
-        if ((reconnected && lastSeq > 0 && turn.id) || (replay && !lastSeq && turn.id)) {
-          lostTimer = setTimeout(async () => {
-            if (done || (!replay && gotEvent)) return;
-            try {
-              const state = await json("/cockpit-sessions/v1/sessions/" + encodeURIComponent(sid));
-              if (state.busy === false && !state.activeTurnId) {
-                fatal = true;
-                const savedText = state.lastTurn && (!turn.id || !state.lastTurn.turnId || state.lastTurn.turnId === turn.id) ? (state.lastTurn.text || "") : "";
-                if (!text && savedText) {
-                  pending.textContent = savedText;
-                } else if (!text && !initialText) {
-                  pending.textContent = "Erreur : le tour a été interrompu (session du moteur relancée). Renvoie ton message.";
-                }
-                await reader.cancel().catch(() => {});
-              }
-            } catch {}
-          }, 2500);
-        }
+        // After a reconnect the turn may be over without any event for this page (service restarted, engine stopped). Events of the
+        // restored engine do not prove that the turn still runs: ask the server, and again while it cannot answer.
+        const checkTurn = async () => {
+          if (done || fatal || (turn.autonomous && gotEvent)) return;
+          let state;
+          try { state = await json("/cockpit-sessions/v1/sessions/" + encodeURIComponent(sid)); }
+          catch { if (!done && !fatal && lostTimer) lostTimer = setTimeout(checkTurn, 3000); return; }
+          if (done || fatal || !lostTimer || state.busy !== false || state.activeTurnId) return;
+          fatal = true;
+          const seen = text || initialText, last = state.lastTurn;
+          const saved = last && (!last.turnId || last.turnId === turn.id) ? last.text || "" : "";
+          finishActivities(last?.status === "completed" ? "completed" : "interrupted");
+          if (saved && saved.length >= seen.length) pending.textContent = saved;
+          else if (seen) pending.textContent = seen + "\n\n_[Réponse interrompue avant la fin. Renvoie un message pour continuer.]_";
+          else pending.textContent = "Erreur : le tour a été interrompu (session du moteur relancée). Renvoie ton message.";
+          await reader.cancel().catch(() => {});
+        };
+        if ((connections++ > 0 || replay) && turn.id) lostTimer = setTimeout(checkTurn, 2500);
         try {
           for (;;) {
             const x = await reader.read();
@@ -330,7 +329,6 @@ function projectWorkdir() {
                 if (line.startsWith("id: ")) { const n = Number(line.slice(4)); if (Number.isFinite(n)) lastSeq = n; continue; }
                 if (!line.startsWith("data: ")) continue;
                 gotEvent = true;
-                if (lostTimer) { clearTimeout(lostTimer); lostTimer = null; }
                 try {
                   const e = JSON.parse(line.slice(6));
               lastActivity = Date.now();
@@ -465,7 +463,8 @@ function projectWorkdir() {
         } catch (error) {
           // network drop while reading the stream: reconnect below with the last event id
         } finally {
-          if (lostTimer) clearTimeout(lostTimer);
+          clearTimeout(lostTimer);
+          lostTimer = null;
           if (signal) signal.removeEventListener("abort", onAbort);
           await reader.cancel().catch(() => {});
         }

@@ -126,8 +126,6 @@ test('submitHandler clears stale harnessTurnActive when controls.isRunning is fa
  const harnessUi=fs.readFileSync(require('node:path').join(__dirname,'../static/harness/harness-ui.js'),'utf8');
  assert.match(harnessUi,/isRunning:\s*chat\s*=>\s*runningChats\.has\(chat\)/);
  assert.match(harnessUi,/if\s*\(nativeTurn\s*&&\s*!finished\)\s*\{/);
- assert.match(harnessUi,/\(replay\s*&&\s*!lastSeq\s*&&\s*turn\.id\)/);
- assert.match(harnessUi,/state\.busy\s*===\s*false\s*&&\s*!state\.activeTurnId/);
  assert.match(src,/controls\?\.isRunning\s*&&\s*!controls\.isRunning\(activeChat\)/);
 });
 
