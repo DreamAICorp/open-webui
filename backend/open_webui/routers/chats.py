@@ -1467,6 +1467,12 @@ async def update_chat_message_by_id(
         },
     )
 
+    # A CLI turn first saves only its session link, without text: report the text the message already has.
+    content = form_data.content
+    if content is None:
+        saved_message = ((chat.chat or {}).get('history', {}).get('messages') or {}).get(message_id) or {}
+        content = saved_message.get('content') or ''
+
     event_emitter = await get_event_emitter(
         {
             'user_id': chat.user_id,
@@ -1483,7 +1489,7 @@ async def update_chat_message_by_id(
                 'data': {
                     'chat_id': id,
                     'message_id': message_id,
-                    'content': form_data.content,
+                    'content': content,
                     **({'done': form_data.done} if form_data.done is not None else {}),
                     **({'statusHistory': form_data.statusHistory} if form_data.statusHistory is not None else {}),
             **({'cliActivities': form_data.cliActivities} if form_data.cliActivities is not None else {}),
@@ -1496,7 +1502,7 @@ async def update_chat_message_by_id(
         EVENTS.MESSAGE_UPDATED,
         actor=user,
         subject_id=message_id,
-        data={'chat_id': id, 'content_preview': form_data.content[:300]},
+        data={'chat_id': id, 'content_preview': content[:300]},
     )
     return ChatResponse.model_validate(chat, from_attributes=True)
 
