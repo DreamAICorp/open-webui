@@ -6,7 +6,7 @@ type Controls = {
  isRunning?(chat: string): boolean;
  selection(chat: string): {harness:string;model:string;source?:string};
  promoteDraft(chat: string): void;
- submit(chat: string, prompt: string, accepted: () => void, files?: any[]): Promise<void>;
+ submit(chat: string, prompt: string, accepted: () => void, files?: any[], reply?: {userMessageId: string; instruction?: string}): Promise<void>;
  interrupt(chat: string): Promise<unknown>;
  dispose(): void;
 };
@@ -39,7 +39,7 @@ export function mountNativeHarness(chat: () => string): NativeHarness | null {
  (window as any).owvNativeHarness = runtime;
  runtime.ready = new Promise((resolve, reject) => {
   const script = document.createElement('script');
-  script.src = '/harness/harness-ui.js?v=native-20261221-zero-loss-db-recovery';
+  script.src = '/harness/harness-ui.js?v=native-20261222-cli-reply-routing';
   (script as any).__owvNativeRuntime = runtime;
   runtime.loader = script;
   script.onload = () => { script.remove(); resolve(); };

@@ -1690,7 +1690,7 @@
 			harnessTurnChatId = request.chatId;
 			return {...harnessTurn($chatId,messageId),content:message.content || ''};
 		},
-		async begin(request: {chatId: string; prompt: string; model: string; name: string; agentId?: string; files?: any[]}) {
+		async begin(request: {chatId: string; prompt: string; model: string; name: string; agentId?: string; files?: any[]; userMessageId?: string}) {
 			if (harnessTurnActive && harnessTurnChatId && harnessTurnChatId !== request.chatId) { harnessTurnActive = false; harnessTurnChatId = null; }
 			const hasActiveNativeTask = typeof taskIds !== 'undefined' && (taskIds?.length ?? 0) > 0;
 			if (request.chatId !== $chatId || $temporaryChatEnabled || harnessTurnActive || (hasPendingAssistantLeaf() && hasActiveNativeTask)) {
@@ -1698,7 +1698,8 @@
 			}
 			if ((!request.prompt?.trim() && !request.files?.length) || !request.model) throw new Error('Tour CLI invalide.');
 			const boundChatId = $chatId;
-			const userId = uuidv4(), assistantId = uuidv4(), parentId = history.currentId;
+			if (request.userMessageId && !history.messages[request.userMessageId]) throw new Error('Message à traiter introuvable.');
+			const userId = request.userMessageId ?? uuidv4(), assistantId = uuidv4(), parentId = history.currentId;
 			const timestamp = Math.floor(Date.now() / 1000);
 			const messages = {...history.messages};
 			// Close any orphaned assistant leaf left unclosed by a reaped/interrupted CLI turn so it does not brick future sends.
@@ -1707,8 +1708,9 @@
 					messages[id] = {...msg, done: true, statusHistory: []};
 				}
 			}
-			if (parentId && messages[parentId]) messages[parentId] = {...messages[parentId], childrenIds:[...(messages[parentId].childrenIds || []), userId]};
-			messages[userId] = {id:userId,parentId,childrenIds:[assistantId],role:'user',content:request.prompt,timestamp,models:[request.model],...(request.files?.length ? {files:request.files} : {})};
+			if (request.userMessageId) messages[userId] = {...messages[userId],childrenIds:[...(messages[userId].childrenIds || []),assistantId],models:[request.model]};
+			else if (parentId && messages[parentId]) messages[parentId] = {...messages[parentId], childrenIds:[...(messages[parentId].childrenIds || []), userId]};
+			if (!request.userMessageId) messages[userId] = {id:userId,parentId,childrenIds:[assistantId],role:'user',content:request.prompt,timestamp,models:[request.model],...(request.files?.length ? {files:request.files} : {})};
 			messages[assistantId] = {id:assistantId,parentId:userId,childrenIds:[],role:'assistant',content:'',statusHistory:[{description:'Préparation de la session…',done:false}],model:request.model,modelName:request.name,hermesAgentId:request.agentId,modelIdx:0,timestamp,done:false};
 			history = {...history,messages,currentId:assistantId};
 			harnessTurnActive = true;
@@ -3473,6 +3475,30 @@
 		await submitPrompt(userPrompt, _files);
 	};
 
+	const selectedCli = async () => {
+		if (!nativeHarness) return null;
+		await nativeHarness.ready;
+		const controls = nativeHarness.controls;
+		return controls && controls.selected($chatId || draftChatId()) !== 'owv' ? controls : null;
+	};
+
+	// Regenerate, edit and follow-up buttons: the CLI chosen in the composer answers the message, never the native model behind it.
+	const answerWithCli = async (userMessageId: string, instruction: string | null = null) => {
+		const controls = await selectedCli();
+		if (!controls) return false;
+		if ($temporaryChatEnabled) { toast.error('Enregistre cette conversation avant de lancer un CLI.'); return true; }
+		if (controls.isRunning?.($chatId || draftChatId())) { toast.error('Une réponse CLI est déjà en cours.'); return true; }
+		harnessTurnActive = false;
+		harnessTurnChatId = null;
+		if (!$chatId) {
+			await initChatHandler(history);
+			controls.promoteDraft($chatId);
+		}
+		const message = history.messages[userMessageId];
+		await controls.submit($chatId, String(message.content ?? ''), () => {}, [...(message.files ?? [])], { userMessageId, ...(instruction ? { instruction } : {}) });
+		return true;
+	};
+
 	const sendMessage = async (
 		_history,
 		parentId: string,
@@ -3491,6 +3517,8 @@
 		if (autoScroll) {
 			scrollToBottom();
 		}
+
+		if (await answerWithCli(parentId, regenerationPrompt)) return;
 
 		let _chatId = JSON.parse(JSON.stringify($chatId));
 		_history = structuredClone(_history);
@@ -4137,6 +4165,11 @@
 
 	const continueResponse = async () => {
 		console.log('continueResponse');
+		const cli = await selectedCli();
+		if (cli) {
+			await cli.submit($chatId, $i18n.t('Continue Response'), () => {}, []);
+			return;
+		}
 		const _chatId = JSON.parse(JSON.stringify($chatId));
 
 		if (history.currentId && history.messages[history.currentId].done == true) {

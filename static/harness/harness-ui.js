@@ -624,7 +624,8 @@ function projectWorkdir() {
     const chat = idOf(f),
       h = harness(chat),
       selection = {model:selectedModel(chat,h),source:selectedSource(chat,h),sessionId:selectedConnection(chat,h),agentId:f.contentDocument?.querySelector('select[aria-label="Agent / sous-agent"]')?.value || selectedAgent() || undefined};
-    const attachments = input.files || [];
+    // An instruction about the previous reply ("shorter"): the CLI already has the message and its files.
+    const attachments = input.instruction ? [] : input.files || [];
     const imageAttachments = attachments.filter(isCliImageAttachment);
     const fileAttachments = attachments.filter(file => !isCliImageAttachment(file));
     let prompt = (input.innerText || input.textContent || "").trim();
@@ -650,7 +651,7 @@ function projectWorkdir() {
       const inlineAttachments = await formatCliAttachments(fileAttachments);
       const staged = imageAttachments.length ? await json('/cockpit-sessions/v1/sessions/'+encodeURIComponent(sid)+'/attachments',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({files:imageAttachments.map(file=>({id:file.id,name:file.name}))})}) : {items:[]};
       if (bridge?.version === 1) {
-        nativeTurn = await bridge.begin({chatId:chat,prompt,model:selection.model||'auto',name,agentId:selection.agentId,files:attachments});
+        nativeTurn = await bridge.begin({chatId:chat,prompt,model:selection.model||'auto',name,agentId:selection.agentId,files:attachments,userMessageId:input.userMessageId});
     input.innerText = "";
     input.dispatchEvent(
       new InputEvent("input", {
@@ -689,7 +690,7 @@ function projectWorkdir() {
         {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ text: (prompt || "Please inspect the attached files.") + inlineAttachments, model: selection.model || undefined, effort: selectedEffort(chat,h) || undefined, autonomous, attachments:staged.items.map(file=>file.attachmentId), chatId: chat, messageId: nativeTurn?.messageId || null }),
+          body: JSON.stringify({ text: (input.instruction || prompt || "Please inspect the attached files.") + inlineAttachments, model: selection.model || undefined, effort: selectedEffort(chat,h) || undefined, autonomous, attachments:staged.items.map(file=>file.attachmentId), chatId: chat, messageId: nativeTurn?.messageId || null }),
         },
       );
       turn.id = started.turnId;
@@ -1124,7 +1125,7 @@ function projectWorkdir() {
         if(next!==old){localStorage.setItem(next,localStorage.getItem(old));localStorage.removeItem(old);}
       }
     },
-    submit: (chat,prompt,accepted,files=[]) => run(NATIVE_RUNTIME.frame,{innerText:prompt,files,dispatchEvent(){accepted?.();}}),
+    submit: (chat,prompt,accepted,files=[],reply={}) => run(NATIVE_RUNTIME.frame,{innerText:prompt,files,...reply,dispatchEvent(){accepted?.();}}),
     async interrupt(chat) {
       const active = activeRuns.get(chat);
       let pending = null;
