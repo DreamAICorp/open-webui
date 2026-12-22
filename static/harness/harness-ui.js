@@ -110,7 +110,7 @@ function projectWorkdir() {
         headers: { ...AUTH(), ...(o.headers || {}) },
       }),
       x = await r.json().catch(() => ({}));
-    if (!r.ok) throw Error(x.detail || "Action refusée");
+    if (!r.ok) throw Object.assign(Error(x.detail || "Action refusée"), { status: r.status });
     return x;
   }
   const sessionRequests = new Map();
@@ -132,8 +132,11 @@ function projectWorkdir() {
       try {
         await json("/cockpit-sessions/v1/sessions/" + encodeURIComponent(sid));
         return sid;
-      } catch {
+      } catch (error) {
+        // Only a missing session is replaced. Any other failure is shown: a blank session would lose the context silently.
+        if (error.status !== 404) throw error;
         localStorage.removeItem(key(chat, h));
+        toast("L’ancienne session du CLI n’existe plus. Une nouvelle session démarre sans son contexte.");
       }
     }
     const s = await json("/cockpit-sessions/v1/sessions", {
