@@ -94,6 +94,7 @@
 	import Dropdown from '../common/Dropdown.svelte';
 	import DropdownMenu from '../common/DropdownMenu.svelte';
 	import CheckIcon from '../icons/Check.svelte';
+	import CommandLineIcon from '../icons/CommandLine.svelte';
 	import MoreHorizontalIcon from './Sidebar/icons/MoreHorizontal.svelte';
 	import MobileSwipePanel from '../common/MobileSwipePanel.svelte';
 
@@ -1283,6 +1284,26 @@
 								</div>
 							</button>
 						</div>
+
+						{#if $user?.role === 'admin'}
+							<div class="px-1 flex justify-center text-gray-700 dark:text-gray-300">
+								<a
+									id="sidebar-cli-sessions-button"
+									class="grow flex items-center space-x-2 rounded-xl px-2 py-1.5 transition outline-none {$page
+										.url.pathname === '/sessions-cli'
+										? 'bg-black/[0.035] dark:bg-white/[0.045]'
+										: 'hover:bg-gray-100 dark:hover:bg-gray-900'}"
+									href="/sessions-cli"
+									on:click={itemClickHandler}
+									draggable="false"
+								>
+									<div class="self-center flex size-4 shrink-0 items-center justify-center">
+										<CommandLineIcon strokeWidth="1.5" className="size-4" />
+									</div>
+									<div class="self-center text-[0.8125rem] leading-5">{$i18n.t('CLI sessions')}</div>
+								</a>
+							</div>
+						{/if}
 
 						<div class="px-1 flex justify-center text-gray-700 dark:text-gray-300">
 							<button
