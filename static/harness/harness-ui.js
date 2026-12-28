@@ -42,7 +42,11 @@ function projectWorkdir() {
       return "";
     }
   };
-  const harness = (id) => localStorage.getItem("owv:harness:" + PROFILE + ":" + id) || localStorage.getItem("owv:harness:" + PROFILE + ":last") || "owv",
+  let serverDefaults = { harness: null, models: {} };
+  const defaultListeners = new Set();
+  const defaultHarness = () => (serverDefaults.harness && H.some((x) => x[0] === serverDefaults.harness) ? serverDefaults.harness : null);
+  const defaultModelInfo = (h) => serverDefaults.models?.[h] || null;
+  const harness = (id) => localStorage.getItem("owv:harness:" + PROFILE + ":" + id) || defaultHarness() || localStorage.getItem("owv:harness:" + PROFILE + ":last") || "owv",
     setHarness = (id, h) => { localStorage.setItem("owv:harness:" + PROFILE + ":" + id, h); localStorage.setItem("owv:harness:" + PROFILE + ":last", h); if(STANDALONE)window.dispatchEvent(new CustomEvent("owv:cli-selection")); },
     connectionKey = (id, h) => "owv:connection:" + PROFILE + ":" + id + ":" + h,
     selectedConnection = (id, h) => localStorage.getItem(connectionKey(id, h)) || localStorage.getItem("owv:connection:" + PROFILE + ":last:" + h) || "",
@@ -50,13 +54,23 @@ function projectWorkdir() {
     key = (id, h) => "owv:session:routing-v4:" + PROFILE + ":" + id + ":" + h + ":" + selectedConnection(id, h) + (["codex","claude","opencode"].includes(h)&&selectedExecution(id)==="computer"?":computer":"") + (selectedAgent()?":agent:"+selectedAgent():""),
     modelKey = (id, h) => "owv:model:" + PROFILE + ":" + id + ":" + h,
     sourceKey = (id, h) => "owv:model-source:" + PROFILE + ":" + id + ":" + h,
-    selectedSource = (id, h) => localStorage.getItem(sourceKey(id, h)) || localStorage.getItem("owv:model-source:" + PROFILE + ":last:" + h) || undefined,
+    selectedSource = (id, h) => localStorage.getItem(sourceKey(id, h)) || defaultModelInfo(h)?.source || localStorage.getItem("owv:model-source:" + PROFILE + ":last:" + h) || undefined,
     setSource = (id, h, source) => { localStorage.setItem(sourceKey(id, h), source); localStorage.setItem("owv:model-source:" + PROFILE + ":last:" + h, source); },
-    selectedModel = (id, h) => localStorage.getItem(modelKey(id, h)) || localStorage.getItem("owv:model:" + PROFILE + ":last:" + h) || "",
+    selectedModel = (id, h) => localStorage.getItem(modelKey(id, h)) || defaultModelInfo(h)?.id || localStorage.getItem("owv:model:" + PROFILE + ":last:" + h) || "",
+    selectedModelLabel = (id, h) => { const explicit = localStorage.getItem(modelKey(id, h)); if (explicit) return explicit; const def = defaultModelInfo(h); return def ? (def.label || def.id) : (localStorage.getItem("owv:model:" + PROFILE + ":last:" + h) || ""); },
     effortKey = (id, h) => "owv:effort:" + PROFILE + ":" + id + ":" + h,
     selectedEffort = (id, h) => localStorage.getItem(effortKey(id, h)) || localStorage.getItem("owv:effort:" + PROFILE + ":last:" + h) || "",
     setEffort = (id, h, v) => { localStorage.setItem(effortKey(id, h), v || ""); localStorage.setItem("owv:effort:" + PROFILE + ":last:" + h, v || ""); },
     setModel = (id, h, model) => { localStorage.setItem(modelKey(id, h), model || ""); localStorage.setItem("owv:model:" + PROFILE + ":last:" + h, model || ""); };
+  void fetch("/cockpit-sessions/v1/defaults", { credentials: "include", headers: AUTH() })
+    .then(r => (r.ok ? r.json() : null))
+    .then(data => {
+      if (!data || typeof data !== "object") return;
+      serverDefaults = { harness: data.harness || null, models: data.models && typeof data.models === "object" ? data.models : {} };
+      for (const fn of defaultListeners) { try { fn(); } catch {} }
+      if (STANDALONE) window.dispatchEvent(new CustomEvent("owv:cli-selection"));
+    })
+    .catch(() => {});
   const toast = (m) => {
     let x = document.querySelector("#toast");
     // Agency embeds WebUI from a different origin; parent DOM access is optional.
@@ -774,7 +788,7 @@ function projectWorkdir() {
       if(connectionValue) connectionValue.textContent = connectionName;
       connection.setAttribute("aria-label", "Selected session: " + connectionName);
       connection.title=connectionName;
-      const model = x[0] === 'owv' ? originalModelLabel : (selectedModel(chat,x[0]) || 'Auto');
+      const model = x[0] === 'owv' ? originalModelLabel : (selectedModelLabel(chat,x[0]) || 'Auto');
       const modelValue = native.querySelector('span.min-w-0') || native.querySelector('.inline-flex');
       if(modelValue) modelValue.textContent = model;
       native.setAttribute('aria-label','Selected model: '+model);
@@ -785,7 +799,7 @@ function projectWorkdir() {
     const menu = d.createElement("div");
     menu.className =
       "z-50 w-[32rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-gray-800 dark:bg-gray-900 dark:text-white";
-    menu.style.cssText = "display:none;position:fixed;z-index:9999";
+    menu.style.cssText = "display:none;position:fixed;z-index:10003";
     H.forEach(([v, n]) => {
       const o = d.createElement("button");
       o.type = "button";
@@ -819,7 +833,7 @@ function projectWorkdir() {
     }, true);
     const connectionMenu = d.createElement("div");
     connectionMenu.className = menu.className;
-    connectionMenu.style.cssText = "display:none;position:fixed;z-index:10000";
+    connectionMenu.style.cssText = "display:none;position:fixed;z-index:10003";
     let closeAccountDialog = () => {};
     const connectCompanyAccount = () => {
       closeAccountDialog();
@@ -963,34 +977,45 @@ function projectWorkdir() {
     // catalogue through the selected harness. The two compact chips mirror the
     // native category filter rather than adding a second settings surface.
     const modelMenu = d.createElement("div");
+    modelMenu.id = "owv-model-menu";
     modelMenu.className = "z-50 w-[32rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-gray-800 dark:bg-gray-900 dark:text-white";
-    modelMenu.style.cssText = "display:none;position:fixed;z-index:10000";
+    modelMenu.style.cssText = "display:none;position:fixed;z-index:10003;flex-direction:column";
+    const isFloatOpen = m => m.style.display !== "none" && m.style.display !== "";
     const closeModels = () => modelMenu.style.display = "none";
     const showModels = async (event) => {
       const activeHarness = harness(chat);
       if (activeHarness === "owv") return;
       event.preventDefault();
       event.stopPropagation();
-      const wasOpen = modelMenu.style.display === "block";
+      const wasOpen = isFloatOpen(modelMenu);
       if (wasOpen) return closeModels();
       modelMenu.replaceChildren();
       const head = d.createElement("div");
       head.className = "flex items-center gap-2 border-b border-gray-100 px-3 py-2 dark:border-gray-800";
+      head.style.flexShrink = "0";
       const search = d.createElement("input");
       search.placeholder = "Search a model";
       search.className = "h-9 min-w-0 flex-1 bg-transparent px-2 text-sm outline-none placeholder:text-gray-400";
       const free = d.createElement("button"), plans = d.createElement("button");
-      for (const [node, text] of [[free, "Gratuits"], [plans, "Payants"]]) { node.type = "button"; node.textContent = text; node.className = "rounded-lg px-2 py-1 text-xs font-medium text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:hover:bg-gray-800 dark:hover:text-white"; }
+      const tabClass = active => "rounded-lg px-2 py-1 text-xs font-medium " + (active ? "bg-violet-500 text-white" : "text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:hover:bg-gray-800 dark:hover:text-white");
+      for (const [node, text] of [[free, "Gratuits"], [plans, "Payants"]]) { node.type = "button"; node.textContent = text; node.className = tabClass(false); }
       head.append(search, free, plans);
       const list = d.createElement("div");
-      list.className = "max-h-[26rem] overflow-y-auto p-1";
+      list.className = "overflow-y-auto p-1";
+      list.style.flex = "1 1 auto";
+      list.style.minHeight = "0";
       list.style.maxHeight = "min(26rem, calc(100vh - 10rem))";
       list.style.overflowY = "auto";
+      list.style.webkitOverflowScrolling = "touch";
+      list.style.overscrollBehavior = "contain";
       const foot = d.createElement("div");
       foot.className = "flex flex-wrap items-center gap-1 border-t border-gray-100 px-3 py-2 dark:border-gray-800";
+      foot.style.flexShrink = "0";
       foot.style.display = "none";
       modelMenu.append(head, list, foot);
       let mode = "plans", models = [], requestId = 0;
+      const syncTabs = () => { free.className = tabClass(mode === "free"); plans.className = tabClass(mode === "plans"); };
+      syncTabs();
       const render = () => {
         const query = search.value.trim().toLowerCase();
         const chosen = selectedModel(chat, activeHarness);
@@ -1023,6 +1048,7 @@ function projectWorkdir() {
       };
       const load = async () => {
         const current=++requestId, source=mode==='plans'?'plan':'free';
+        syncTabs();
         list.textContent = "Chargement…";
         const response=await json(source==='plan'?"/cockpit-sessions/v1/models?harness="+encodeURIComponent(activeHarness):"/cockpit-sessions/v1/catalog");
         if(current!==requestId)return;
@@ -1033,10 +1059,10 @@ function projectWorkdir() {
       free.onclick = e => { e.preventDefault(); mode = "free"; void load(); };
       plans.onclick = e => { e.preventDefault(); mode = "plans"; void load(); };
       search.oninput = render;
-      modelMenu.style.visibility = "hidden"; modelMenu.style.display = "block";
+      modelMenu.style.visibility = "hidden"; modelMenu.style.display = "flex";
       const position = () => { const rect = native.getBoundingClientRect(), viewport=d.defaultView; modelMenu.style.left = Math.min(Math.max(8, rect.right - modelMenu.offsetWidth), viewport.innerWidth - modelMenu.offsetWidth - 8) + "px"; modelMenu.style.top = (rect.bottom + modelMenu.offsetHeight + 8 <= viewport.innerHeight ? rect.bottom + 8 : Math.max(8, rect.top - modelMenu.offsetHeight - 8)) + "px"; modelMenu.style.visibility = "visible"; };
-      try { await load(); } catch (error) { list.textContent = "Catalogue indisponible"; }
-      search.focus();
+      try { await load(); } catch (error) { list.textContent = "Catalogue indisponible"; position(); }
+      if (d.defaultView.innerWidth >= 640) search.focus();
     };
     native.addEventListener("click", showModels, options);
     native.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") void showModels(event); }, options);
@@ -1048,12 +1074,11 @@ function projectWorkdir() {
     for(const m of floating)m.classList.add("owv-float");
     if(!d.getElementById("owv-float-css")){
       const st=d.createElement("style");st.id="owv-float-css";
-      st.textContent='@media (max-width:640px){.owv-float{left:.5rem!important;right:.5rem!important;top:auto!important;bottom:.5rem!important;width:auto!important;max-width:none!important;max-height:70vh;overflow-y:auto}}#owv-close{display:none;position:fixed;right:.5rem;z-index:10002;width:2.25rem;height:2.25rem;align-items:center;justify-content:center;border-radius:9999px;border:1px solid rgba(128,128,128,.3);background:var(--owv-panel-bg,#171717);color:inherit;box-shadow:0 4px 16px rgba(0,0,0,.4);font-size:1rem}';
+      st.textContent='@media (max-width:640px){.owv-float{left:.5rem!important;right:.5rem!important;top:auto!important;bottom:.5rem!important;width:auto!important;max-width:none!important;max-height:70vh;max-height:min(70dvh,calc(100dvh - 5rem));overflow-y:auto}#owv-model-menu{overflow:hidden!important}}#owv-close{display:none;position:fixed;right:.5rem;z-index:10004;width:2.25rem;height:2.25rem;align-items:center;justify-content:center;border-radius:9999px;border:1px solid rgba(128,128,128,.3);background:var(--owv-panel-bg,#171717);color:inherit;box-shadow:0 4px 16px rgba(0,0,0,.4);font-size:1rem}';
       d.head.append(st);
     }
     const closeBtn=d.getElementById("owv-close")||d.createElement("button");
     closeBtn.id="owv-close";closeBtn.type="button";closeBtn.textContent="\u2715";closeBtn.setAttribute("aria-label","Fermer");closeBtn.title="Fermer";
-    const isFloatOpen=m=>m.style.display==="block";
     const closeAll=()=>{for(const m of floating)m.style.display="none";setOpen(null);syncClose();};
     const syncClose=()=>{
       const el=[...floating.filter(isFloatOpen),...(openMode()?[panelWrap]:[])][0],w=d.defaultView;
@@ -1068,13 +1093,15 @@ function projectWorkdir() {
       if(!anyOpen())return;const t=e.target;
       if(floating.some(m=>m.contains(t))||panelWrap.contains(t)||[b,connection,native,execution,tbtn,abtn,closeBtn].some(x=>x.contains(t)))return;
       closeAll();
-    },true);
-    d.addEventListener("keydown",e=>{if(e.key==="Escape"&&anyOpen())closeAll();},true);
-    d.defaultView.addEventListener("resize",()=>{for(const m of floating)m.style.display="none";syncClose();});
-    d.addEventListener("scroll",e=>{if(floating.some(m=>m.contains(e.target))||panelWrap.contains(e.target))return;for(const m of floating)m.style.display="none";syncClose();},true);
+    },options);
+    d.addEventListener("keydown",e=>{if(e.key==="Escape"&&anyOpen())closeAll();},options);
+    let lastWidth=d.defaultView.innerWidth;
+    d.defaultView.addEventListener("resize",()=>{const w=d.defaultView.innerWidth,changed=w!==lastWidth;lastWidth=w;if(changed&&!modelMenu.contains(d.activeElement))for(const m of floating)m.style.display="none";syncClose();},{signal:lifecycle.signal});
+    d.addEventListener("scroll",e=>{if(floating.some(m=>m.contains(e.target))||panelWrap.contains(e.target))return;for(const m of floating)m.style.display="none";syncClose();},options);
     const mo=new d.defaultView.MutationObserver(syncClose);
     for(const m of floating)mo.observe(m,{attributes:true,attributeFilter:["style"]});
     mo.observe(panelWrap,{attributes:true,attributeFilter:["class"]});
+    defaultListeners.add(label);
     if (!STANDALONE) d.addEventListener("keydown", (e) => {
       const input = e.target.closest?.("#chat-input");
       if (
@@ -1085,7 +1112,7 @@ function projectWorkdir() {
         run(f, input);
       }
     }, options);
-    mounts.set(d,{chat,native,recoveryKey:key(chat,'codex'),bridgeReady:f.contentWindow?.owvHarnessChat?.version===1,dispose(){closeAccountDialog();lifecycle.abort();d.querySelectorAll("[data-owv-request-chat]").forEach(panel=>{if(panel.dataset.owvRequestChat===chat)panel.remove();});b.remove();connection.remove();execution.remove();menu.remove();connectionMenu.remove();modelMenu.remove();
+    mounts.set(d,{chat,native,recoveryKey:key(chat,'codex'),bridgeReady:f.contentWindow?.owvHarnessChat?.version===1,dispose(){defaultListeners.delete(label);mo.disconnect();closeAccountDialog();lifecycle.abort();d.querySelectorAll("[data-owv-request-chat]").forEach(panel=>{if(panel.dataset.owvRequestChat===chat)panel.remove();});b.remove();connection.remove();execution.remove();menu.remove();connectionMenu.remove();modelMenu.remove();
       delete host.dataset.owvComposerControls;
       if(nativeText){if(nativeTextStyle===null)nativeText.removeAttribute('style');else if(nativeTextStyle!==undefined)nativeText.setAttribute('style',nativeTextStyle);}
       if(nativeTitle===null)native.removeAttribute('title');else native.setAttribute('title',nativeTitle);
@@ -1122,6 +1149,13 @@ function projectWorkdir() {
       for(const old of keys)if(prefixes.some(prefix=>old?.startsWith(prefix))&&old.includes(":"+PROFILE+":"+draft)) {
         const next=old.replace(":"+draft,":"+chat);
         if(next!==old){localStorage.setItem(next,localStorage.getItem(old));localStorage.removeItem(old);}
+      }
+      if(!localStorage.getItem("owv:harness:"+PROFILE+":"+chat)) {
+        const h=harness(chat);
+        localStorage.setItem("owv:harness:"+PROFILE+":"+chat,h);
+        const m=selectedModel(chat,h),s=selectedSource(chat,h);
+        if(m&&!localStorage.getItem(modelKey(chat,h))) localStorage.setItem(modelKey(chat,h),m);
+        if(s&&!localStorage.getItem(sourceKey(chat,h))) localStorage.setItem(sourceKey(chat,h),s);
       }
     },
     submit: (chat,prompt,accepted,files=[],reply={}) => run(NATIVE_RUNTIME.frame,{innerText:prompt,files,...reply,dispatchEvent(){accepted?.();}}),
